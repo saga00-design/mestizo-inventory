@@ -421,7 +421,7 @@ async function handleForm(kind, values) {
         }
         const existingBaseline = new Map(oldBaselines.map(b=>[b.id,b.quantity]));
         // Retry a partial import without resetting any updated starting quantities on an already imported product.
-        const importedIds = new Set(oldProducts.filter(p=>p.countDate===pack.countDate).map(p=>p.id));
+        const importedIds = new Set(oldProducts.filter(p=>p.countDate===pack.countDate && !p.archived).map(p=>p.id));
         for (const row of pack.rows) if (!importedIds.has(row.id) || !existingBaseline.has(row.id)) await db.saveProduct(target,row.id,row.fields,row.baseline);
         const keep = new Set(pack.rows.map(row=>row.id));
         for (const p of oldProducts) if (!keep.has(p.id) && !p.archived) {

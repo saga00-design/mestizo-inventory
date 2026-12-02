@@ -82,7 +82,7 @@ try {
   await managerPage.getByRole('heading',{name:'Test Ginger',exact:true}).waitFor();
   const ginger = managerPage.getByRole('article').filter({has:managerPage.getByRole('heading',{name:'Test Ginger',exact:true})});
   await ginger.getByRole('button',{name:'Edit',exact:true}).click();
-  await managerPage.locator('input[name=photo]').setInputFiles('public/icon-192.png');
+  await managerPage.locator('input[name=photo]').setInputFiles('public/icon-192.webp');
   await managerPage.getByRole('button',{name:'Save',exact:true}).click();
   await ginger.locator('img[src^="data:image/jpeg"]').waitFor();
   await managerPage.getByRole('button',{name:'Stock counts',exact:true}).click();
