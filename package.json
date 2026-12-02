@@ -1,0 +1,23 @@
+{
+  "name": "mestizo-inventory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test:rules": "firebase emulators:exec --project demo-mestizo-inventory --only firestore,auth 'node --test tests/*.test.js'"
+  },
+  "dependencies": {
+    "@zxing/browser": "^0.2.1",
+    "firebase": "^13.4.0",
+    "papaparse": "^5.7.1",
+    "read-excel-file": "^9.3.20",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase-tools": "^15.37.0",
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1"
+  }
+}

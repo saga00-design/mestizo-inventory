@@ -1,0 +1,526 @@
+import './styles.css';
+import * as db from './data.js';
+import { t, language, setLanguage } from './i18n.js';
+import * as view from './views.js';
+import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
+import { parseInventory, csv, download } from './spreadsheets.js';
+
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#dialog');
+const notice = document.querySelector('#notice');
+const now = new Date();
+const state = {
+  user: null, profile: null, loading: db.configured,
+  rid: '', manage: false, tab: 'dashboard', month: '', part: null, pending: false,
+  defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
+  months: [], parts: [], products: [], departments: [], sections: [], staff: [],
+  counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
+  report: null, reportMonth: '', search: '', category: '', archived: false,
+};
+let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
+let restaurantVersion = 0, accountVersion = 0;
+const writes = new Map();
+const failedCounts = new Set();
+
+function render({ preserveFocus = true } = {}) {
+  const focus = document.activeElement;
+  const preserve = preserveFocus && app.contains(focus) && (focus.id === 'search' || focus.dataset?.count);
+  const selector = preserve && (focus.id ? '#search' : `[data-count="${CSS.escape(focus.dataset.count)}"]`);
+  const value = preserve && focus.value;
+  const position = preserve && focus.selectionStart;
+  const views = { dashboard: view.dashboard, catalogue: view.catalogue, settings: view.settings, reports: view.reports };
+  const content = state.loading ? view.empty('loading')
+    : !state.user ? view.loginView(db.configured)
+      : !state.rid ? view.empty('noAccess') : views[state.tab](state);
+  app.innerHTML = view.shell(state, content);
+  if (selector) {
+    const field = app.querySelector(selector);
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.value = value;
+      if (position !== null) field.setSelectionRange(position, position);
+    }
+  }
+}
+function notify(key) {
+  clearTimeout(noticeTimer);
+  notice.textContent = t(key);
+  notice.hidden = false;
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 5500);
+}
+function showError(error) {
+  const key = error?.code === 'permission-denied' ? 'permission'
+    : ['unavailable','failed-precondition'].includes(error?.code) && !navigator.onLine ? 'onlineRequired'
+      : error?.message;
+  notify(key && t(key) !== key ? key : 'error');
+}
+function clearFilters() { Object.assign(state, { search: '', category: '' }); }
+function clearPart() {
+  stopPart?.();
+  stopPart = null;
+  stopCounts?.();
+  stopCounts = null;
+  Object.assign(state, { part: null, counts: new Map(), pending: false, previous: null, baselines: new Map() });
+  clearFilters();
+}
+function clearRestaurant() {
+  restaurantVersion++;
+  stopMonths?.();
+  stopSections?.();
+  clearPart();
+  Object.assign(state, {
+    rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
+    departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '',
+    archived: false, productBaselines: new Map(),
+  });
+}
+async function refreshConfiguration() {
+  const { rid, manage } = state;
+  if (!rid || !manage) return;
+  const version = restaurantVersion;
+  const groups = ['departments','sections','staff','products','baselines'];
+  const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name => db.listRestaurant(rid,name)));
+  if (version !== restaurantVersion) return;
+  Object.assign(state, { departments, sections, staff, products, productBaselines: new Map(baselines.map(item => [item.id,item.quantity])) });
+  render();
+}
+function openRestaurant(rid) {
+  clearRestaurant();
+  const restaurant = state.profile.restaurants.find(item => item.id === rid);
+  if (!restaurant) { render(); return; }
+  state.rid = rid;
+  state.manage = state.profile.admin || restaurant.role === 'manager';
+  const version = restaurantVersion;
+  stopMonths = db.watchSessions(rid, state.manage, rows => {
+    if (version !== restaurantVersion) return;
+    state.months = rows.sort((a,b) => b.id.localeCompare(a.id));
+    if (!state.months.some(month => month.id === state.month)) {
+      openMonth(state.months[0]?.id || '');
+    } else {
+      render();
+    }
+  }, showError);
+  refreshConfiguration().catch(showError);
+  render();
+}
+function openMonth(month) {
+  stopSections?.();
+  clearPart();
+  Object.assign(state, { month, parts: [] });
+  if (month) {
+    const version = restaurantVersion;
+    stopSections = db.watchSections(state.rid, month, state.manage, rows => {
+      if (version !== restaurantVersion || state.month !== month) return;
+      state.parts = rows.sort((a,b) => a.department.localeCompare(b.department) || a.name.localeCompare(b.name));
+      render();
+    }, showError);
+  }
+  render();
+}
+function canReadCounts(part) {
+  return state.manage || (part.assignee === state.user.uid && ['inProgress','recount','submitted','underReview'].includes(part.status));
+}
+function selectPart(part) {
+  clearPart();
+  state.part = part;
+  const { rid, month } = state;
+  const openCounts = updated => {
+    stopCounts?.();
+    stopCounts = null;
+    state.counts = new Map();
+    state.pending = false;
+    if (!canReadCounts(updated)) return;
+    stopCounts = db.watchCounts(rid, month, updated.id, updated.round, (rows, pending) => {
+      if (state.rid !== rid || state.month !== month || state.part?.id !== updated.id || state.part.round !== updated.round) return;
+      state.counts = new Map(rows.map(row => [row.id,row]));
+      state.pending = pending;
+      render();
+    }, error => {
+      if (error.code !== 'permission-denied') showError(error);
+    });
+  };
+  openCounts(part);
+  stopPart = db.watchSection(rid, month, part.id, updated => {
+    if (state.rid !== rid || state.month !== month || state.part?.id !== part.id) return;
+    const changed = !updated || updated.round !== state.part.round
+      || canReadCounts(updated) !== canReadCounts(state.part);
+    if (!updated) clearPart();
+    else {
+      state.part = updated;
+      if (changed) openCounts(updated);
+    }
+    render({ preserveFocus: !changed });
+  }, error => {
+    clearPart();
+    render();
+    showError(error);
+  });
+  if (state.manage) db.previousCounts(rid, month).then(previous => {
+    if (state.rid !== rid || state.month !== month || state.part?.id !== part.id) return;
+    state.previous = previous;
+    state.baselines = new Map(previous.baselines.map(item => [item.id,item.quantity]));
+    render();
+  }).catch(showError);
+  render({ preserveFocus: false });
+}
+
+function showDialog(kind, id = '') {
+  const [title, content] = view.dialogContent(state, kind, id);
+  dialog.innerHTML = `<div class="heading"><h2>${view.text(title)}</h2>${view.btn('close','close','','quiet')}</div>${content}`;
+  if (!dialog.open) dialog.showModal();
+}
+function stopScan() {
+  scanControls?.stop();
+  scanControls = null;
+  document.querySelector('#scanner')?.remove();
+}
+async function scan(target) {
+  stopScan();
+  const overlay = document.createElement('dialog');
+  overlay.id = 'scanner';
+  overlay.innerHTML = `<div class="heading"><h2>${view.text('scan')}</h2>${view.btn('close','stopScan','','quiet')}</div>
+    <p>${view.text('camera')}</p><video autoplay playsinline muted></video>`;
+  document.body.append(overlay);
+  overlay.addEventListener('cancel', event => { event.preventDefault(); stopScan(); });
+  overlay.showModal();
+  try {
+    const controls = await scanVideo(overlay.querySelector('video'), barcode => {
+      stopScan();
+      if (target === 'product') {
+        const input = dialog.querySelector('[name=barcode]');
+        if (input) input.value = barcode;
+      } else {
+        state.search = barcode;
+        state.category = '';
+        render();
+      }
+    });
+    if (overlay.isConnected) scanControls = controls;
+    else controls.stop();
+  } catch {
+    stopScan();
+    notify('scanError');
+  }
+}
+
+function countKey(product) {
+  return JSON.stringify([state.rid,state.month,state.part.id,state.part.round,product]);
+}
+function quantity(value) {
+  const number = Number(value);
+  if (String(value).trim() === '' || !Number.isFinite(number) || number < 0 || number > 1000000) throw new Error('error');
+  return number;
+}
+function saveCount(product, value, reason) {
+  const key = countKey(product);
+  const previous = writes.get(key)?.event ?? state.counts.get(product)?.event ?? '';
+  const write = db.saveCount(state.rid,state.month,state.part.id,state.part.round,product,value,previous,reason);
+  writes.set(key,write);
+  failedCounts.delete(key);
+  state.pending = true;
+  const sync = document.querySelector('#sync-status');
+  if (sync) sync.textContent = t('saving');
+  write.committed.then(() => {
+    if (writes.get(key) === write) writes.delete(key);
+  }, () => {
+    if (writes.get(key) === write) writes.delete(key);
+    failedCounts.add(key);
+    notify('countConflict');
+  });
+  return write.committed;
+}
+function online() {
+  if (!navigator.onLine) throw new Error('onlineRequired');
+}
+async function transition(action, changes = {}) {
+  online();
+  const { rid, month, part } = state;
+  if (!part) throw new Error('staleSection');
+  if (action === 'submit') {
+    const keys = part.items.map(item => countKey(item.id));
+    if (keys.some(key => failedCounts.has(key))) throw new Error('countConflict');
+    await Promise.all(keys.map(key => writes.get(key)?.committed));
+  }
+  await db.transition(rid, month, part.id, action, {
+    expectedStatus: part.status, expectedRound: part.round, ...changes,
+  });
+  notify('saved');
+}
+
+async function computeReport(month) {
+  const rid = state.rid;
+  const [previous, parts] = await Promise.all([
+    db.previousCounts(rid,month),
+    db.listSessionSections(rid,month),
+  ]);
+  const baselines = new Map(previous.baselines.map(item => [item.id,item.quantity]));
+  const rows = [];
+  const departmentStats = new Map();
+  const employeeStats = new Map();
+  const add = (map, key, label, done, total) => {
+    const row = map.get(key) || { label, done: 0, total: 0 };
+    row.done += done;
+    row.total += total;
+    row.percent = row.total ? Math.round(row.done * 100 / row.total) : 0;
+    map.set(key,row);
+  };
+  const snapshots = await Promise.all(parts.map(async part => ({
+    part, counts: new Map((await db.getCounts(rid,month,part.id,part.round)).map(row => [row.id,row.quantity])),
+  })));
+  for (const { part, counts } of snapshots) {
+    add(departmentStats,part.department,part.department,counts.size,part.items.length);
+    const name = state.staff.find(employee => employee.id === part.assignee)?.name || part.assignee || t('available');
+    add(employeeStats,part.assignee,name,counts.size,part.items.length);
+    for (const item of part.items) {
+      const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
+      const current = counts.get(item.id);
+      rows.push({ section: part.name, department: part.department, name: item.name, unit: item.unit, barcode: item.barcode,
+        current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
+    }
+  }
+  const planned = new Set(parts.flatMap(part => part.items.map(item => item.id)));
+  for (const product of state.products.filter(product => !product.archived && !planned.has(product.id))) {
+    rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', name: product.name,
+      unit: product.unit, barcode: product.barcode, missing: true });
+  }
+  return { month, prior: previous.month, rows, departments: [...departmentStats.values()], employees: [...employeeStats.values()] };
+}
+async function showActivity() {
+  const rows = (await db.listRestaurant(state.rid, 'audit')).sort((a,b) => (b.at?.seconds || 0) - (a.at?.seconds || 0));
+  const label = { count:'auditCount', section:'auditSection', configuration:'auditConfiguration',
+    catalogue:'auditCatalogue', session:'auditSession', membership:'auditMembership' };
+  dialog.innerHTML = `<div class="heading"><h2>${view.text('activity')}</h2>${view.btn('close','close','','quiet')}</div>
+    <ul class="plain activity">${rows.slice(0,150).map(row => `<li><div><strong>${view.text(label[row.kind] || 'activity')}</strong>
+    <div>${view.esc([row.session,row.section,row.product,row.quantity,row.reason]
+      .filter(value => value !== undefined && value !== '').join(' · '))}</div>
+    <small>${view.esc(state.staff.find(person => person.id === row.actor)?.name || row.actor)}</small></div>
+    <time>${view.esc(row.at?.toDate().toLocaleString(language()))}</time></li>`).join('')}</ul>`;
+  dialog.showModal();
+}
+function exportCsv() {
+  const { report, rid } = state;
+  const columns = ['department','section','product','barcode','unit','quantity','previous','difference'];
+  const rows = report.rows.map(row => [
+    row.department,row.section,row.name,row.barcode,row.unit,row.missing ? t('missing') : row.current ?? t('uncounted'),row.previous,row.difference,
+  ]);
+  download(`${rid}-${report.month}.csv`, csv([columns.map(t), ...rows]), 'text/csv;charset=utf-8');
+}
+
+async function handleAction(action, value) {
+  switch (action) {
+    case 'signOut':
+      if (writes.size) { notify('saving'); break; }
+      await db.logout();
+      break;
+    case 'tab': clearPart(); state.tab = value; render(); break;
+    case 'section': selectPart(state.parts.find(part => part.id === value)); break;
+    case 'back': clearPart(); render(); break;
+    case 'close': dialog.close(); break;
+    case 'stopScan': stopScan(); break;
+    case 'scan': await scan(value); break;
+    case 'lookup': {
+      const form = dialog.querySelector('form');
+      const barcode = form.elements.barcode.value.trim();
+      if (!barcode) { form.elements.barcode.focus(); break; }
+      const result = await lookupBarcode(barcode);
+      if (result && dialog.contains(form)) form.elements.name.value = result.slice(0,120);
+      else if (!result) notify('noMatch');
+      break;
+    }
+    case 'transition':
+      if (value !== 'submit' || confirm(t('submitConfirm'))) await transition(value);
+      break;
+    case 'finalise':
+      online();
+      if (confirm(t('finalConfirm'))) { await db.finalise(state.rid,state.month); notify('saved'); }
+      break;
+    case 'toggleArchive': state.archived = !state.archived; clearFilters(); render(); break;
+    case 'archive': {
+      online();
+      const { id, updatedAt, updatedBy, ...fields } = state.products.find(product => product.id === value);
+      await db.saveProduct(state.rid,id,{ ...fields, archived: !fields.archived });
+      await refreshConfiguration();
+      break;
+    }
+    case 'removeStaff':
+      online(); await db.saveStaff(state.rid,value,'',null); dialog.close(); await refreshConfiguration(); break;
+    case 'backup':
+      online(); download(`${state.rid}-backup.json`, JSON.stringify(await db.backup(state.rid),null,2), 'application/json'); break;
+    case 'activity': await showActivity(); break;
+    case 'exportCsv': exportCsv(); break;
+    default: showDialog(action,value);
+  }
+}
+
+async function handleForm(kind, values) {
+  if (kind === 'login') {
+    try { await db.login(values.email.trim(),values.password); }
+    catch { notify('loginError'); }
+    return;
+  }
+  online();
+  const rid = state.rid;
+  switch (kind) {
+    case 'session': {
+      const plans = state.sections.map(part => {
+        const items = state.products.filter(product => product.section === part.id && !product.archived).map(
+          ({ id, name, category, unit, location = '', barcode = '', photo = '' }) => ({ id, name, category, unit, location, barcode, photo }),
+        );
+        return {
+          id: part.id, name: part.name, department: state.departments.find(group => group.id === part.department)?.name || '',
+          items,
+          starting: Object.fromEntries(items.filter(item => state.productBaselines.has(item.id))
+            .map(item => [item.id, state.productBaselines.get(item.id)])),
+        };
+      });
+      if (plans.some(part => JSON.stringify(part).length > 850_000) || JSON.stringify(plans).length > 8_000_000) throw new Error('planSize');
+      await db.createSession(rid,values.month,plans);
+      if (rid === state.rid) openMonth(values.month);
+      break;
+    }
+    case 'assign': await transition('assign',values); return;
+    case 'recount': await transition('recount',{ ...values, reason: required(values.reason) }); return;
+    case 'correct': await saveCount(values.product,quantity(values.quantity),required(values.reason)); break;
+    case 'newRestaurant':
+    case 'editRestaurant': {
+      const id = values.id || db.newId();
+      await db.saveRestaurant(id,required(values.name));
+      state.profile = await db.loadProfile(state.user);
+      openRestaurant(id);
+      break;
+    }
+    case 'editDepartment': await db.saveConfig(rid,'departments',values.id || db.newId(),{ name:required(values.name) }); break;
+    case 'editSection': await db.saveConfig(rid,'sections',values.id || db.newId(),{ name:required(values.name), department:values.department }); break;
+    case 'editStaff': await db.saveStaff(rid,required(values.uid),required(values.name),values.role); break;
+    case 'editProduct': {
+      const old = state.products.find(item => item.id === values.id);
+      let photo = values.removePhoto ? '' : old?.photo || '';
+      if (values.photo.size) photo = await compressPhoto(values.photo);
+      const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
+      const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
+        barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, archived:old?.archived || false };
+      await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
+      break;
+    }
+    case 'import': {
+      let rows;
+      try { rows = await parseInventory(values.sheet,state.sections,state.products,values.defaultSection); }
+      catch { throw new Error('importInvalid'); }
+      if (!confirm(`${t('importConfirm')} (${rows.length})`)) return;
+      try { await db.importProducts(rid,rows); }
+      catch { await refreshConfiguration(); throw new Error('importPartial'); }
+      break;
+    }
+    case 'report': {
+      const version = restaurantVersion;
+      const report = await computeReport(values.month);
+      if (version === restaurantVersion) {
+        Object.assign(state, { report, reportMonth: values.month });
+        render();
+      }
+      return;
+    }
+    default: return;
+  }
+  if (dialog.open) dialog.close();
+  await refreshConfiguration();
+  notify('saved');
+}
+function required(value) {
+  const clean = value.trim();
+  if (!clean) throw new Error('error');
+  return clean;
+}
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try { await handleAction(button.dataset.action,button.dataset.value); }
+  catch (error) { showError(error); }
+  finally { button.disabled = false; }
+});
+document.addEventListener('submit', async event => {
+  const form = event.target;
+  if (!form.dataset.form) return;
+  event.preventDefault();
+  const button = form.querySelector('button[type=submit]');
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  try { await handleForm(form.dataset.form,Object.fromEntries(new FormData(form))); }
+  catch (error) { showError(error); }
+  finally { if (button) button.disabled = false; }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.dataset.count) {
+    event.preventDefault();
+    event.target.blur();
+  }
+});
+document.addEventListener('input', event => {
+  if (event.target.id !== 'search') return;
+  state.search = event.target.value;
+  render();
+});
+document.addEventListener('change', async event => {
+  const field = event.target;
+  try {
+    if (field.dataset.count) {
+      if (field.value === '' || !field.checkValidity()) {
+        field.value = state.counts.get(field.dataset.count)?.quantity ?? '';
+        return;
+      }
+      saveCount(field.dataset.count,quantity(field.value));
+      return;
+    }
+    switch (field.id) {
+      case 'language':
+        setLanguage(field.value);
+        render();
+        if (state.user) db.saveLanguage(language()).catch(showError);
+        return;
+      case 'restaurant': openRestaurant(field.value); return;
+      case 'month': openMonth(field.value); return;
+      case 'category': state.category = field.value; render(); return;
+    }
+    if (field.name === 'label' && field.files?.[0]) {
+      notify('loading');
+      const form = field.form;
+      const label = await readLabel(field.files[0]);
+      if (!label) throw new Error('ocrError');
+      if (dialog.contains(form)) form.elements.name.value = label;
+      notify('saved');
+    }
+  } catch (error) { showError(field.name === 'label' ? new Error('ocrError') : error); }
+});
+window.addEventListener('online', () => render());
+window.addEventListener('offline', () => render());
+dialog.addEventListener('close', stopScan);
+setLanguage(language());
+render();
+if (db.configured) db.observeUser(async user => {
+  const version = ++accountVersion;
+  clearRestaurant();
+  if (dialog.open) dialog.close();
+  state.user = user;
+  state.profile = null;
+  state.loading = Boolean(user);
+  render();
+  if (!user) return;
+  try {
+    const profile = await db.loadProfile(user);
+    if (version !== accountVersion) return;
+    state.profile = profile;
+    if (profile.language) setLanguage(profile.language);
+    state.loading = false;
+    openRestaurant(profile.restaurants[0]?.id);
+  } catch (error) {
+    if (version !== accountVersion) return;
+    state.loading = false;
+    render();
+    showError(error);
+  }
+});
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

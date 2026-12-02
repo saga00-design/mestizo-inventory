@@ -1,0 +1,5 @@
+{"indexes":[],"fieldOverrides":[
+  {"collectionGroup":"products","fieldPath":"photo","indexes":[]},
+  {"collectionGroup":"sections","fieldPath":"items","indexes":[]},
+  {"collectionGroup":"sessions","fieldPath":"required","indexes":[]}
+]}

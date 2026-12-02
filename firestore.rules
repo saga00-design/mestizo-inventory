@@ -1,0 +1,201 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function admin() {
+      return signed() && exists(/databases/$(database)/documents/admins/$(uid()));
+    }
+    function membership(rid) {
+      return /databases/$(database)/documents/users/$(uid())/restaurants/$(rid);
+    }
+    function member(rid) { return signed() && exists(membership(rid)); }
+    function manager(rid) {
+      return admin() || (member(rid) && get(membership(rid)).data.role == 'manager');
+    }
+    function sessionPath(rid, sid) {
+      return /databases/$(database)/documents/restaurants/$(rid)/sessions/$(sid);
+    }
+    function sectionPath(rid, sid, section) {
+      return /databases/$(database)/documents/restaurants/$(rid)/sessions/$(sid)/sections/$(section);
+    }
+    function countPath(rid, sid, section, round, product) {
+      return /databases/$(database)/documents/restaurants/$(rid)/sessions/$(sid)/sections/$(section)/rounds/$(round)/counts/$(product);
+    }
+    function eventPath(rid, event) {
+      return /databases/$(database)/documents/restaurants/$(rid)/audit/$(event);
+    }
+    function isOpen(rid, sid) { return get(sessionPath(rid, sid)).data.status == 'open'; }
+    function stamped(data) { return data.updatedAt == request.time && data.updatedBy == uid(); }
+    function validReason(value) { return value is string && value.size() > 0 && value.size() <= 1000; }
+    function eligible(rid, person) {
+      return person == '' || (
+        person is string && exists(/databases/$(database)/documents/users/$(person)/restaurants/$(rid))
+      );
+    }
+    function working(s) { return s.status in ['inProgress', 'recount']; }
+    function sectionEvent(rid, sid, section, next) {
+      let entry = getAfter(eventPath(rid, next.event)).data;
+      return next.event is string && !exists(eventPath(rid, next.event))
+        && entry.kind == 'section' && entry.session == sid && entry.section == section
+        && entry.actor == uid() && entry.at == request.time && entry.status == next.status
+        && entry.assignee == next.assignee && entry.round == next.round && entry.reason == next.reason;
+    }
+    function sessionEvent(rid, sid, next) {
+      let entry = getAfter(eventPath(rid, next.event)).data;
+      return next.event is string && !exists(eventPath(rid, next.event))
+        && entry.kind == 'session' && entry.session == sid && entry.status == next.status
+        && entry.actor == uid() && entry.at == request.time;
+    }
+    function employeeTransition(rid, old, next) {
+      return member(rid) && next.round == old.round && next.reason == old.reason
+        && ((old.assignee == '' && old.status == 'notStarted'
+          && next.assignee == uid() && next.status == 'inProgress')
+        || (old.assignee == uid() && next.assignee == uid()
+          && ((old.status == 'notStarted' && next.status == 'inProgress')
+            || (working(old) && next.status == 'submitted'))));
+    }
+    function managerTransition(rid, sid, section, old, next) {
+      return manager(rid) && (
+        (old.status == 'notStarted' && next.status == 'notStarted' && next.round == old.round && eligible(rid, next.assignee) && next.reason == old.reason)
+        || (old.status in ['submitted', 'underReview'] && next.status == 'underReview'
+          && next.assignee == old.assignee && next.round == old.round && next.reason == old.reason)
+        || (old.status in ['inProgress', 'submitted', 'underReview', 'recount'] && next.status == 'recount'
+          && next.assignee != '' && eligible(rid, next.assignee) && next.round == old.round + 'r'
+          && next.round.size() <= 32 && validReason(next.reason))
+        || (old.status == 'underReview' && next.status == 'approved'
+          && next.assignee == old.assignee && next.round == old.round && next.reason == old.reason
+          && getAfter(sessionPath(rid, sid)).data.approvalCount == get(sessionPath(rid, sid)).data.approvalCount + 1
+          && getAfter(sessionPath(rid, sid)).data.lastApproved == section));
+    }
+
+    match /admins/{user} {
+      allow get: if signed() && uid() == user;
+    }
+    match /users/{user} {
+      allow get: if signed() && (uid() == user || admin());
+      allow list: if admin();
+      allow create, update: if signed() && uid() == user
+        && request.resource.data.keys().hasOnly(['language'])
+        && request.resource.data.language in ['en', 'es', 'ne'];
+      match /restaurants/{rid} {
+        allow read: if signed() && (uid() == user || manager(rid));
+        allow create, update: if admin() && request.resource.data.keys().hasOnly(['role'])
+          && request.resource.data.role in ['manager', 'employee'];
+        allow delete: if admin();
+      }
+    }
+    match /restaurants/{rid} {
+      allow get: if admin() || member(rid);
+      allow list, create, update: if admin();
+      match /staff/{person} {
+        allow read: if manager(rid);
+        allow create, update: if admin() && request.resource.data.keys().hasOnly(['name','role'])
+          && request.resource.data.role == getAfter(/databases/$(database)/documents/users/$(person)/restaurants/$(rid)).data.role;
+        allow delete: if admin();
+      }
+      match /departments/{id} {
+        allow read, create, update: if manager(rid);
+      }
+      match /sections/{id} {
+        allow read, create, update: if manager(rid);
+      }
+      match /products/{id} {
+        allow read, create, update: if manager(rid);
+      }
+      match /baselines/{id} {
+        allow read, create, update: if manager(rid);
+      }
+      match /sessions/{sid} {
+        allow read: if manager(rid) || (member(rid) && resource.data.status == 'open');
+        allow create: if manager(rid) && sid.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+          && request.resource.data.keys().hasOnly(['status','required','approvalCount','lastApproved','event','updatedAt','updatedBy'])
+          && request.resource.data.status == 'open' && request.resource.data.required is list
+          && request.resource.data.required.size() > 0 && request.resource.data.required.size() <= 100
+          && request.resource.data.required.toSet().size() == request.resource.data.required.size()
+          && request.resource.data.approvalCount == 0 && request.resource.data.lastApproved == ''
+          && stamped(request.resource.data) && sessionEvent(rid,sid,request.resource.data);
+        allow update: if manager(rid) && resource.data.status == 'open' && stamped(request.resource.data)
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['approvalCount','lastApproved','updatedAt','updatedBy'])
+              && request.resource.data.lastApproved in resource.data.required
+              && request.resource.data.approvalCount == resource.data.approvalCount + 1
+              && get(sectionPath(rid,sid,request.resource.data.lastApproved)).data.status == 'underReview'
+              && getAfter(sectionPath(rid,sid,request.resource.data.lastApproved)).data.status == 'approved')
+            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','event','updatedAt','updatedBy'])
+              && request.resource.data.status == 'finalised'
+              && resource.data.approvalCount == resource.data.required.size()
+              && sessionEvent(rid,sid,request.resource.data))
+          );
+
+        match /baselines/{section} {
+          allow read: if manager(rid);
+          allow create: if manager(rid) && !exists(sessionPath(rid, sid))
+            && section in getAfter(sessionPath(rid,sid)).data.required
+            && request.resource.data.keys().hasOnly(['quantities'])
+            && request.resource.data.quantities is map && request.resource.data.quantities.size() <= 200;
+        }
+        match /sections/{section} {
+          allow read: if manager(rid) || (member(rid) && isOpen(rid,sid)
+            && (resource.data.assignee == uid()
+              || (resource.data.assignee == '' && resource.data.status == 'notStarted')));
+          allow create: if manager(rid)
+            && getAfter(sessionPath(rid,sid)).data.status == 'open'
+            && section in getAfter(sessionPath(rid,sid)).data.required
+            && request.resource.data.keys().hasOnly(['name','department','items','productIds','status','assignee','round','reason','event','updatedAt','updatedBy'])
+            && request.resource.data.items is list && request.resource.data.productIds is list
+            && request.resource.data.items.size() == request.resource.data.productIds.size()
+            && request.resource.data.productIds.size() <= 200
+            && request.resource.data.status == 'notStarted' && request.resource.data.assignee == ''
+            && request.resource.data.round == 'r' && request.resource.data.reason == ''
+            && request.resource.data.event == '' && stamped(request.resource.data);
+          allow update: if signed() && isOpen(rid,sid) && stamped(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','assignee','round','reason','event','updatedAt','updatedBy'])
+            && sectionEvent(rid,sid,section,request.resource.data)
+            && (employeeTransition(rid,resource.data,request.resource.data)
+              || managerTransition(rid,sid,section,resource.data,request.resource.data));
+
+          match /rounds/{round}/counts/{product} {
+            function sectionData() { return get(sectionPath(rid,sid,section)).data; }
+            function ownRound(s) {
+              return member(rid) && isOpen(rid,sid) && s.assignee == uid()
+                && s.round == round && s.status in ['inProgress','recount','submitted','underReview'];
+            }
+            function countEvent(next) {
+              let entry = getAfter(eventPath(rid,next.event)).data;
+              return !exists(eventPath(rid,next.event)) && entry.kind == 'count'
+                && entry.at == request.time && entry.actor == uid() && entry.session == sid
+                && entry.section == section && entry.round == round && entry.product == product
+                && entry.quantity == next.quantity && entry.reason == next.reason && entry.previousEvent == next.previousEvent;
+            }
+            allow read: if manager(rid) || ownRound(sectionData());
+            allow create, update: if signed() && isOpen(rid,sid)
+              && sectionData().round == round && product in sectionData().productIds
+              && request.resource.data.keys().hasOnly(['quantity','reason','event','previousEvent','updatedAt','updatedBy'])
+              && request.resource.data.quantity is number
+              && request.resource.data.quantity >= 0 && request.resource.data.quantity <= 1000000
+              && request.resource.data.reason is string && stamped(request.resource.data)
+              && request.resource.data.previousEvent == (resource == null ? '' : resource.data.event)
+              && countEvent(request.resource.data)
+              && ((ownRound(sectionData()) && working(sectionData()) && request.resource.data.reason == '')
+                || (manager(rid) && sectionData().status == 'underReview' && validReason(request.resource.data.reason)));
+          }
+        }
+      }
+      match /audit/{event} {
+        allow read: if manager(rid);
+        allow create: if signed() && request.resource.data.actor == uid() && request.resource.data.at == request.time
+          && (
+            (request.resource.data.kind == 'section'
+              && getAfter(sectionPath(rid,request.resource.data.session,request.resource.data.section)).data.event == event)
+            || (request.resource.data.kind == 'count'
+              && getAfter(countPath(rid,request.resource.data.session,request.resource.data.section,
+                request.resource.data.round,request.resource.data.product)).data.event == event)
+            || (request.resource.data.kind == 'session' && manager(rid)
+              && getAfter(sessionPath(rid,request.resource.data.session)).data.event == event)
+            || (manager(rid) && request.resource.data.kind in ['configuration','catalogue','membership'])
+          );
+      }
+    }
+  }
+}

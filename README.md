@@ -1,0 +1,99 @@
+# Mestizo Inventory
+
+Mestizo Inventory is a mobile-first stock-counting PWA for restaurants. It uses Firebase email/password Authentication, Cloud Firestore and Firebase Hosting. The browser app has no application server or paid backend dependency.
+
+## Development
+
+Use the `inventory-development` branch. The project requires Node.js 22.12 or newer, npm, and a JDK supported by the Firebase Emulator Suite. The browser smoke test uses Chromium.
+
+```sh
+git switch inventory-development
+git branch --show-current
+npm ci
+npm run build
+```
+
+For emulator development, run these commands in separate terminals.
+
+```sh
+npx firebase emulators:start --project demo-mestizo-inventory --only auth,firestore
+VITE_USE_EMULATORS=true npm run dev -- --host 127.0.0.1
+```
+
+The demo project ID keeps the application on emulators. Enable email/password test users through the Auth emulator, then add their UID to the appropriate Firestore roles as described below. The browser smoke test creates its own demo users and sample restaurant.
+
+## Tests
+
+Run the Auth and Firestore emulator suite.
+
+```sh
+npm run test:rules
+```
+
+For running emulators, the same suite can be run directly. It clears the demo Firestore database before each test, so use a separate emulator from any development data you want to retain.
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 node --test tests/*.test.js
+```
+
+Run the Chromium smoke test against a production-mode build with emulator connections. Use separate terminals for the preview server and the test.
+
+```sh
+VITE_USE_EMULATORS=true npm run build -- --outDir dist-emulator
+npm exec -- vite preview --host 127.0.0.1 --port 4173 --strictPort --outDir dist-emulator
+```
+
+```sh
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8089 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 CHROMIUM_PATH=/usr/bin/chromium node tests/browser-smoke.js
+```
+
+The rules suite checks authentication, role escalation, restaurant isolation, previous and starting quantity privacy, competing claims, concurrent counts, offline changes, audit records, recounts, approval and finalisation. The smoke test uses employee and manager browser sessions, exercises the app at phone and desktop widths, and reloads the installed app shell while the employee is offline. Real cameras and external lookup and OCR services should also be checked on the phones used at the restaurant.
+
+The Firebase CLI downloads its official emulator from `storage.googleapis.com` if it is absent from the local cache. In a restricted environment, use the allowed Google Cloud CLI `cloud-firestore-emulator` component as an alternative, verify the published component checksum, start it with `--project_id demo-mestizo-inventory --port 8089 --rules firestore.rules`, and start Auth separately with the Firebase CLI. Google Cloud CLI Firestore emulator 1.23 requires Java 25.
+
+## Set up Mestizo Camden
+
+1. Confirm the target project is `mestizo-inventory`, the plan is Spark, the Firestore database is `(default)` in `europe-west2`, and email/password sign-in is enabled. The location of an existing Firestore database cannot be changed in place.
+2. In the Firebase Console, copy the Web App settings into a local `.env.local` based on `.env.example`. These settings are the public browser configuration. Keep passwords, service-account keys, and Firebase CLI credentials out of the repository.
+3. In Firebase Authentication, find the UID of the existing administrator. Using a privileged Firebase console account, create `admins/<UID>` with a field such as `enabled: true`. The presence of the document grants the administrator role and deleting it revokes that role.
+4. Sign in as the administrator, add the restaurant **Mestizo Camden**, then create its departments and inventory sections. Create email/password staff accounts in Firebase Authentication and grant their restaurant access in **Restaurant setup → Staff access** using their Firebase UIDs. Repeat for additional restaurants.
+5. Add products or import an inventory file. Create the monthly session when the catalogue and sections are ready. Starting a month freezes the products, displayed thumbnails, and starting quantities for that month's count.
+
+### Catalogue and imports
+
+Use CSV or the first worksheet of an `.xlsx` file. The header names are `name,category,unit,location,barcode,section,quantity`. Name, category and unit are required. Set a section on each row or pick a default section in the import dialog. Format barcodes as text in Excel to preserve leading zeroes. A blank starting quantity is unknown and numeric zero is a known zero. Rows match existing items by section and barcode or by section and name for items without barcodes. Retrying a partially interrupted import with the same file uses these matches. If the same drink is stocked in two sections, create one catalogue entry for each count location.
+
+[The prototype catalogue](examples/mestizo-camden-catalogue.csv) contains 227 distinct product records from the original scanner. It has no quantities, barcodes or photographs because those data were not in the repository. Assign rows to their actual sections before importing. To reuse an existing product image, upload it on the product form. The app compresses it to a JPEG thumbnail, which is stored in Firestore so this workflow does not require Cloud Storage.
+
+The scanner uses ZXing with manual barcode entry as a fallback. Managers can look up a barcode using Open Food Facts and UPCitemdb, or suggest a name from a label photo using Tesseract in the browser. These optional tools depend on camera permissions, browser support, connectivity and provider availability. Barcode lookups send only the barcode to the provider, and label recognition processes the selected image in the browser.
+
+## Counting and review
+
+- Managers assign a section to a named employee or leave it available for self-claiming. One employee owns each section for a round. Multiple staff can count different sections at the same time.
+- Employees sign in and open their section online before counting offline. A count autosaves when its quantity field is committed. A pending-sync indicator remains visible until Firestore acknowledges queued changes. Claiming, submitting, reviewing and approving require connectivity.
+- Record an explicit `0` for zero stock. A product stays uncounted until a quantity is saved. A manager can compare the results with the most recent finalised month or with the frozen starting quantities if no month has been finalised.
+- Submitted counts are locked for employees. Managers start a review, record a reason for corrections, request a clean recount if needed, and approve each section. The rules allow finalisation only after all required sections have been approved.
+- Managers can download a monthly CSV or a JSON backup for their authorised restaurant. Backups include catalogue records, planned sections, count rounds, starting snapshots and activity. Store these exports securely because they contain historical quantities and staff identifiers.
+
+### Firestore model and access
+
+`admins/{uid}` holds global administrators. `users/{uid}` stores the language preference, and `users/{uid}/restaurants/{restaurantId}` holds scoped role grants. Restaurants contain a staff directory, departments, sections, products, private starting quantities, and an audit collection.
+
+`restaurants/{restaurantId}/sessions/{YYYY-MM}` holds the monthly approval state. Each session contains immutable section plans, private starting snapshots and separate count documents for each product and recount round. Employee queries are scoped to available or assigned sections in open sessions. Only the assigned employee can read the current count round while it is active or awaiting review. Firestore rules deny employees access to earlier rounds, past months, starting values, the audit trail and manager catalogue data.
+
+Rules require authenticated actor IDs, server timestamps and append-only audit events for count writes, section transitions and session opening and finalisation. A count includes the previous event ID as its revision. A concurrent or delayed write using a stale revision is rejected, and a write queued for a closed section or superseded round cannot overwrite the approved result.
+
+Use a trusted browser profile for offline counting. Sign out after counts have synced on shared devices, close other tabs using the app, and clear site data manually if the browser cache cannot be cleared during sign-out.
+
+## Hosting and cost
+
+Production deployment requires explicit approval. Confirm the Firebase Web App values, existing account, Spark plan, database location and intended Hosting site before deploying. Review the Firestore rules tests on the release commit, then build with `VITE_USE_EMULATORS=false`. Deploy only the rules, indexes and Hosting configuration to the existing project.
+
+```sh
+npm ci
+npm run test:rules
+VITE_USE_EMULATORS=false npm run build
+npx firebase deploy --project mestizo-inventory --only firestore:rules,firestore:indexes,hosting
+```
+
+Keep the project on Spark. The target is £0/month within Firebase's no-cost quotas. No Cloud Functions, Cloud Storage, billing account or paid scheduler is required. Firestore reads, writes and retained images consume free quota. Session creation supports up to 100 sections and 200 products per section, subject to Firestore document and request size limits. Photos count toward those limits. If Spark quotas are exhausted, affected features may become unavailable until their quotas reset or data usage is reduced.

@@ -1,0 +1,246 @@
+import { initializeApp } from 'firebase/app';
+import {
+  connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+} from 'firebase/auth';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  connectFirestoreEmulator, collection, doc, getDoc, getDocFromCache, getDocs, getDocsFromCache, onSnapshot,
+  query, where, runTransaction, serverTimestamp, setDoc, writeBatch, waitForPendingWrites,
+  clearIndexedDbPersistence, terminate,
+} from 'firebase/firestore';
+
+const env = import.meta.env;
+const emulator = env.VITE_USE_EMULATORS === 'true';
+const config = {
+  apiKey: emulator ? 'demo-key' : env.VITE_FIREBASE_API_KEY,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'mestizo-inventory.firebaseapp.com',
+  projectId: emulator ? 'demo-mestizo-inventory' : env.VITE_FIREBASE_PROJECT_ID || 'mestizo-inventory',
+  appId: env.VITE_FIREBASE_APP_ID,
+};
+export const configured = Boolean(config.apiKey && (emulator || config.appId));
+const app = configured ? initializeApp(config) : null;
+const auth = app ? getAuth(app) : null;
+const db = app ? initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+}) : null;
+if (emulator) {
+  const host = location.hostname;
+  connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
+  connectFirestoreEmulator(db, host, 8089);
+}
+
+export const observeUser = callback => onAuthStateChanged(auth, callback);
+export const login = (email, password) => signInWithEmailAndPassword(auth, email, password);
+export async function logout() {
+  if (!navigator.onLine) throw new Error('onlineRequired');
+  await waitForPendingWrites(db);
+  await signOut(auth);
+  await terminate(db);
+  try {
+    await clearIndexedDbPersistence(db);
+  } finally {
+    location.reload();
+  }
+}
+const actor = () => auth.currentUser.uid;
+const stamp = () => ({ updatedAt: serverTimestamp(), updatedBy: actor() });
+const restaurant = (rid, ...parts) => ['restaurants', rid, ...parts];
+const session = (rid, month, ...parts) => restaurant(rid, 'sessions', month, ...parts);
+const section = (rid, month, id, ...parts) => session(rid, month, 'sections', id, ...parts);
+const count = (rid, month, id, round, ...parts) => section(rid, month, id, 'rounds', round, 'counts', ...parts);
+const ref = path => doc(db, ...path);
+const group = path => collection(db, ...path);
+const unpack = snapshot => ({ ...snapshot.data(), id: snapshot.id });
+async function read(path, ...constraints) {
+  return (await getDocs(query(group(path), ...constraints))).docs.map(unpack);
+}
+function watch(path, constraints, callback, error) {
+  return onSnapshot(query(group(path), ...constraints), { includeMetadataChanges: true },
+    snapshot => callback(snapshot.docs.map(unpack), snapshot.metadata.hasPendingWrites), error);
+}
+function audit(rid, writer, entry) {
+  const event = doc(group(restaurant(rid, 'audit')));
+  writer.set(event, { ...entry, actor: actor(), at: serverTimestamp() });
+  return event.id;
+}
+
+export async function loadProfile(user) {
+  const offline = !navigator.onLine;
+  const get = offline ? getDocFromCache : getDoc;
+  const list = offline ? getDocsFromCache : getDocs;
+  const optional = path => get(ref(path)).catch(error => {
+    if (offline && error.code === 'unavailable') return null;
+    throw error;
+  });
+  const [administrator, preference, memberships] = await Promise.all([
+    optional(['admins', user.uid]), optional(['users', user.uid]), list(group(['users', user.uid, 'restaurants'])),
+  ]);
+  const admin = administrator?.exists() === true;
+  const restaurants = admin ? (await list(group(['restaurants']))).docs.map(unpack)
+    : await Promise.all(memberships.docs.map(async membership => ({
+      ...unpack(await get(ref(restaurant(membership.id)))), role: membership.data().role,
+    })));
+  return { admin, language: preference?.data()?.language, restaurants };
+}
+export const saveLanguage = language => setDoc(ref(['users', actor()]), { language });
+export const listRestaurant = (rid, name) => read(restaurant(rid, name));
+export const listSessionSections = (rid, month) => read(session(rid, month, 'sections'));
+export const watchSessions = (rid, manage, callback, error) =>
+  watch(restaurant(rid, 'sessions'), manage ? [] : [where('status', '==', 'open')], callback, error);
+export function watchSections(rid, month, manage, callback, error) {
+  const path = session(rid, month, 'sections');
+  if (manage) return watch(path, [], callback, error);
+  let mine = [], available = [];
+  const emit = () => callback([...new Map([...mine, ...available].map(item => [item.id, item])).values()]);
+  const stopMine = watch(path, [where('assignee', '==', actor())], rows => { mine = rows; emit(); }, error);
+  const stopAvailable = watch(path, [where('assignee', '==', ''), where('status', '==', 'notStarted')],
+    rows => { available = rows; emit(); }, error);
+  return () => { stopMine(); stopAvailable(); };
+}
+export function watchSection(rid, month, id, callback, error) {
+  return onSnapshot(ref(section(rid, month, id)), snapshot => callback(snapshot.exists() ? unpack(snapshot) : null), error);
+}
+export const watchCounts = (rid, month, id, round, callback, error) =>
+  watch(count(rid, month, id, round), [], callback, error);
+export const getCounts = (rid, month, id, round) => read(count(rid, month, id, round));
+
+export function newId() { return crypto.randomUUID(); }
+export function saveRestaurant(rid, name) {
+  const batch = writeBatch(db);
+  batch.set(ref(restaurant(rid)), { name, ...stamp() });
+  audit(rid, batch, { kind: 'configuration', entity: 'restaurant', target: rid });
+  return batch.commit();
+}
+export function saveStaff(rid, uid, name, role) {
+  const batch = writeBatch(db);
+  const membership = ref(['users', uid, 'restaurants', rid]);
+  const staff = ref(restaurant(rid, 'staff', uid));
+  if (role) {
+    batch.set(membership, { role });
+    batch.set(staff, { name, role });
+  } else {
+    batch.delete(membership);
+    batch.delete(staff);
+  }
+  audit(rid, batch, { kind: 'membership', target: uid, role });
+  return batch.commit();
+}
+export function saveConfig(rid, groupName, id, fields) {
+  const batch = writeBatch(db);
+  batch.set(ref(restaurant(rid, groupName, id)), { ...fields, ...stamp() });
+  audit(rid, batch, { kind: 'configuration', entity: groupName, target: id });
+  return batch.commit();
+}
+export function saveProduct(rid, id, fields, baseline) {
+  const batch = writeBatch(db);
+  batch.set(ref(restaurant(rid, 'products', id)), { ...fields, ...stamp() });
+  if (baseline !== undefined) batch.set(ref(restaurant(rid, 'baselines', id)), { quantity: baseline, ...stamp() });
+  audit(rid, batch, { kind: 'catalogue', target: id });
+  return batch.commit();
+}
+export function importProducts(rid, rows) {
+  return rows.reduce((previous, row) => previous.then(() => saveProduct(rid, row.id, row.fields, row.baseline)), Promise.resolve());
+}
+
+export async function createSession(rid, month, plans) {
+  if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 200)) {
+    throw new Error('sessionLimit');
+  }
+  await runTransaction(db, async transaction => {
+    const monthly = ref(session(rid, month));
+    if ((await transaction.get(monthly)).exists()) throw new Error('duplicateMonth');
+    const event = audit(rid, transaction, { kind: 'session', session: month, status: 'open' });
+    transaction.set(monthly, {
+      status: 'open', required: plans.map(plan => plan.id), approvalCount: 0, lastApproved: '', event, ...stamp(),
+    });
+    for (const { id, name, department, items, starting } of plans) {
+      transaction.set(ref(section(rid, month, id)), {
+        name, department, items, productIds: items.map(item => item.id), status: 'notStarted',
+        assignee: '', round: 'r', reason: '', event: '', ...stamp(),
+      });
+      if (Object.keys(starting).length) {
+        transaction.set(ref(session(rid, month, 'baselines', id)), { quantities: starting });
+      }
+    }
+  });
+}
+export async function transition(rid, month, id, action, values = {}) {
+  if (action === 'submit') {
+    if (!navigator.onLine) throw new Error('onlineRequired');
+    await waitForPendingWrites(db);
+  }
+  await runTransaction(db, async transaction => {
+    const target = ref(section(rid, month, id));
+    const old = (await transaction.get(target)).data();
+    if (!old) throw new Error('staleSection');
+    if (values.expectedStatus && (old.status !== values.expectedStatus || old.round !== values.expectedRound)) {
+      throw new Error('staleSection');
+    }
+    const patch = {};
+    switch (action) {
+      case 'start': Object.assign(patch, { status: 'inProgress', assignee: actor() }); break;
+      case 'assign': Object.assign(patch, { status: 'notStarted', assignee: values.assignee }); break;
+      case 'submit': patch.status = 'submitted'; break;
+      case 'review': patch.status = 'underReview'; break;
+      case 'recount':
+        Object.assign(patch, { status: 'recount', reason: values.reason, assignee: values.assignee, round: old.round + 'r' });
+        break;
+      case 'approve': {
+        const monthRef = ref(session(rid, month));
+        const monthly = (await transaction.get(monthRef)).data();
+        patch.status = 'approved';
+        transaction.update(monthRef, { approvalCount: monthly.approvalCount + 1, lastApproved: id, ...stamp() });
+        break;
+      }
+      default: throw new Error('staleSection');
+    }
+    patch.event = audit(rid, transaction, {
+      kind: 'section', session: month, section: id, status: patch.status,
+      assignee: patch.assignee ?? old.assignee, reason: patch.reason ?? old.reason, round: patch.round ?? old.round,
+    });
+    transaction.update(target, { ...patch, ...stamp() });
+  });
+}
+export function saveCount(rid, month, sectionId, round, product, quantity, previousEvent, reason = '') {
+  const batch = writeBatch(db);
+  const event = audit(rid, batch, { kind: 'count', session: month, section: sectionId, round, product, quantity, reason, previousEvent });
+  batch.set(ref(count(rid, month, sectionId, round, product)), { quantity, reason, previousEvent, event, ...stamp() });
+  return { event, committed: batch.commit() };
+}
+export function finalise(rid, month) {
+  const batch = writeBatch(db);
+  const event = audit(rid, batch, { kind: 'session', session: month, status: 'finalised' });
+  batch.update(ref(session(rid, month)), { status: 'finalised', event, ...stamp() });
+  return batch.commit();
+}
+export async function backup(rid) {
+  const names = ['departments','sections','products','baselines','staff','sessions','audit'];
+  const result = Object.fromEntries(await Promise.all(names.map(async name => [name, await listRestaurant(rid, name)])));
+  result.sessions = await Promise.all(result.sessions.map(async monthly => ({
+    ...monthly,
+    baselines: await read(session(rid, monthly.id, 'baselines')),
+    sections: await Promise.all((await read(session(rid, monthly.id, 'sections'))).map(async part => ({
+      ...part,
+      rounds: Object.fromEntries(await Promise.all(Array.from({ length: part.round.length }, async (_, index) => {
+        const round = 'r'.repeat(index + 1);
+        return [round, await getCounts(rid, monthly.id, part.id, round)];
+      }))),
+    }))),
+  })));
+  return { restaurant: rid, exportedAt: new Date().toISOString(), ...result };
+}
+export async function previousCounts(rid, current) {
+  const months = await read(restaurant(rid, 'sessions'));
+  const prior = months.filter(month => month.id < current && month.status === 'finalised').sort((a,b) => b.id.localeCompare(a.id))[0];
+  if (!prior) {
+    const snapshots = await read(session(rid, current, 'baselines'));
+    return {
+      month: null,
+      bySection: {},
+      baselines: snapshots.flatMap(part => Object.entries(part.quantities).map(([id, quantity]) => ({ id, quantity }))),
+    };
+  }
+  const parts = await read(session(rid, prior.id, 'sections'));
+  const entries = await Promise.all(parts.map(async part => [part.id, Object.fromEntries((await getCounts(rid, prior.id, part.id, part.round)).map(row => [row.id, row.quantity]))]));
+  return { month: prior.id, bySection: Object.fromEntries(entries), baselines: [] };
+}

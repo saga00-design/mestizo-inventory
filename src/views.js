@@ -1,0 +1,194 @@
+import { t, language } from './i18n.js';
+
+export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[match]);
+export const text = key => esc(t(key));
+export const opts = (rows, current, field = 'name') => rows.map(row =>
+  `<option value="${esc(row.id)}"${row.id === current ? ' selected' : ''}>${esc(row[field])}</option>`).join('');
+export const btn = (key, act = key, value = '', style = '') =>
+  `<button type="button" class="${style}" data-action="${act}" data-value="${esc(value)}">${text(key)}</button>`;
+export const field = (key, input) => `<label class="field"><span>${text(key)}</span>${input}</label>`;
+export const input = (name, value = '', attributes = '') =>
+  `<input name="${name}" value="${esc(value)}" ${attributes}>`;
+export const empty = key => `<p class="empty">${text(key)}</p>`;
+const submit = (key = 'save') => `<button class="primary" type="submit">${text(key)}</button>`;
+const heading = (key, extra = '') => `<div class="heading"><h1>${text(key)}</h1>${extra}</div>`;
+const languageSelect = () => `<select id="language" aria-label="${text('language')}">${opts([
+  { id: 'en', name: 'English' }, { id: 'es', name: 'Español' }, { id: 'ne', name: 'नेपाली' },
+], language())}</select>`;
+const badge = status => `<span class="badge ${esc(status)}">${text(status)}</span>`;
+const photo = item => item.photo && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.photo)
+  ? `<img src="${esc(item.photo)}" alt="" loading="lazy">`
+  : '<div class="photo-placeholder" aria-hidden="true"><img src="/icon-192.png" alt=""></div>';
+const measure = value => value === undefined ? text('uncounted') : esc(new Intl.NumberFormat(language()).format(value));
+const form = (name, content) => `<form data-form="${name}" class="form">${content}</form>`;
+const sectionLabel = (section, staff, user) => section.assignee === user ? text('yours')
+  : section.assignee ? esc(staff.find(person => person.id === section.assignee)?.name || section.assignee) : text('available');
+const monthName = month => new Intl.DateTimeFormat(language(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
+const status = () => `<span class="connection ${navigator.onLine ? 'online' : 'offline'}">${text(navigator.onLine ? 'online' : 'offline')}</span>`;
+
+export function shell(s, content) {
+  return `<header class="masthead"><div class="mast-inner">
+    <div class="brand"><img src="/icon-192.png" alt=""><span>${text('brand')}</span></div>
+    <div class="utility">${status()}${languageSelect()}${s.user ? btn('signOut', 'signOut', '', 'quiet') : ''}</div>
+    </div></header>${s.user && s.profile ? `<div class="workspace">
+    ${s.profile.restaurants.length ? `<select id="restaurant" aria-label="${text('restaurant')}">${opts(s.profile.restaurants, s.rid)}</select>` : ''}
+    ${s.profile.admin ? btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
+    ${s.rid ? `<nav aria-label="${text('dashboard')}">${(s.manage ? ['dashboard','catalogue','reports','settings'] : ['dashboard']).map(key =>
+      `<button type="button" data-action="tab" data-value="${key}" ${s.tab === key ? 'aria-current="page"' : ''}>${text(key)}</button>`).join('')}</nav>` : ''}
+    </div>` : ''}<main id="main">${content}</main>`;
+}
+export function loginView(configured) {
+  return `<section class="auth card"><img class="auth-icon" src="/icon-192.png" alt="">
+    <h1>${text('brand')}</h1>${configured ? form('login',
+      field('email', input('email', '', 'type="email" autocomplete="username" required'))
+      + field('password', input('password', '', 'type="password" autocomplete="current-password" required'))
+      + submit('signIn')) : empty('firebaseSetup')}</section>`;
+}
+export function dashboard(s) {
+  const monthly = s.months.find(month => month.id === s.month);
+  const monthPicker = monthly ? `<select id="month" aria-label="${text('month')}">${opts(
+    s.months.map(month => ({ ...month, name: monthName(month.id) })), s.month,
+  )}</select>` : '';
+  const newMonth = s.manage ? form('session', `<div class="inline">${field('month', input('month', s.defaultMonth, 'type="month" required'))}${submit('createMonth')}</div>`) : '';
+  if (!monthly) return heading('dashboard') + newMonth + empty('noSessions');
+  if (s.part) return countView(s, monthly);
+  const progress = Math.round(monthly.approvalCount * 100 / monthly.required.length);
+  return heading('dashboard', monthPicker) + `<section class="card summary"><div><span>${monthName(monthly.id)}</span>
+    <strong>${monthly.approvalCount} / ${monthly.required.length} <small>${text('sectionsApproved')}</small></strong></div>
+    ${badge(monthly.status)}<progress max="100" value="${progress}" aria-label="${text('completion')}"></progress></section>
+    ${s.manage && monthly.status === 'open' && progress === 100 ? btn('finalise', 'finalise', '', 'primary') : ''}
+    <div class="cards">${s.parts.map(part => `<article class="card section-card">
+      <span class="eyebrow">${esc(part.department)}</span><h2>${esc(part.name)}</h2>${badge(part.status)}
+      <p>${sectionLabel(part, s.staff, s.user.uid)} · ${part.items.length} ${text('product')}</p>
+      ${btn('view', 'section', part.id, 'primary')}</article>`).join('')}</div>
+    ${s.parts.length ? '' : empty('noSections')}${newMonth}`;
+}
+function countView(s, monthly) {
+  const part = s.part;
+  const active = ['inProgress', 'recount'].includes(part.status) && part.assignee === s.user.uid;
+  const managerReview = s.manage && monthly.status === 'open' && part.status === 'underReview';
+  const showCounts = s.manage || (part.assignee === s.user.uid && ['inProgress','recount','submitted','underReview'].includes(part.status));
+  const total = part.items.filter(item => s.counts.has(item.id)).length;
+  const items = part.items.filter(item => matches(item, s.search) && (!s.category || s.category === item.category));
+  const staffOpts = opts(s.staff, part.assignee);
+  const expected = `<input type="hidden" name="expectedStatus" value="${esc(part.status)}"><input type="hidden" name="expectedRound" value="${esc(part.round)}">`;
+  return `${btn('back', 'back', '', 'quiet')}<div class="heading"><div><div class="eyebrow">${esc(part.department)}</div><h1>${esc(part.name)}</h1></div>${badge(part.status)}</div>
+  <div class="card summary"><div><span>${sectionLabel(part, s.staff, s.user.uid)}</span>
+    ${showCounts ? `<strong>${total} / ${part.items.length} <small>${text('counted')}</small></strong>` : ''}
+    ${part.reason ? `<p>${text('reason')} · ${esc(part.reason)}</p>` : ''}</div>
+    ${showCounts ? `<span id="sync-status" class="badge">${text(s.pending ? 'saving' : 'synced')}</span>
+    <progress value="${total}" max="${Math.max(1,part.items.length)}" aria-label="${text('completion')}"></progress>` : ''}
+  </div>
+  ${monthly.status === 'open' ? `<div class="actions">
+    ${part.status === 'notStarted' && (!part.assignee || part.assignee === s.user.uid) && !s.profile.admin ? btn('start', 'transition', 'start', 'primary') : ''}
+    ${active ? btn('submit', 'transition', 'submit', 'primary') : ''}
+    ${s.manage && part.status === 'submitted' ? btn('review', 'transition', 'review', 'primary') : ''}
+    ${managerReview ? btn('approve', 'transition', 'approve', 'primary') : ''}
+    </div>
+    ${s.manage && part.status === 'notStarted' ? form('assign', `<div class="inline">${expected}
+      ${field('assignee', `<select name="assignee"><option value="">${text('available')}</option>${staffOpts}</select>`)}${submit('assign')}</div>`) : ''}
+    ${s.manage && ['inProgress','submitted','underReview','recount'].includes(part.status) ? `<details class="card"><summary>${text('requestRecount')}</summary>
+      ${form('recount', expected + field('assignee', `<select name="assignee" required><option value="">${text('choose')}</option>${staffOpts}</select>`)
+      + field('reason', input('reason', '', 'required maxlength="1000"')) + submit('requestRecount'))}</details>` : ''}
+    ` : ''}
+  ${showCounts ? `${filters(s, part.items, true)}<div class="product-grid">${items.map(item => {
+    const row = s.counts.get(item.id);
+    const previous = s.manage ? s.previous?.bySection[part.id]?.[item.id] ?? s.baselines.get(item.id) : undefined;
+    return `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body">
+      <div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
+      <p>${[item.location,item.unit,item.barcode].filter(Boolean).map(esc).join(' · ')}</p>
+      ${s.manage ? `<dl class="metrics"><div><dt>${text('previous')}</dt><dd>${measure(previous)}</dd></div>
+      <div><dt>${text('difference')}</dt><dd>${row && previous !== undefined ? measure(row.quantity - previous) : '—'}</dd></div></dl>` : ''}
+      ${active ? field('quantity', `<input data-count="${esc(item.id)}" type="number" min="0" max="1000000" step="any" inputmode="decimal" placeholder="${text('uncounted')}" value="${esc(row?.quantity)}">`)
+      : `<p><strong>${measure(row?.quantity)}</strong></p>`}
+      ${managerReview ? btn('correct', 'correct', item.id, 'quiet') : ''}
+      </div></article>`;
+  }).join('')}</div>${items.length ? '' : empty('noProducts')}` : ''}`;
+}
+export const matches = (item, search) => `${item.name} ${item.barcode || ''}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
+function filters(s, list, scanner) {
+  const categories = [...new Set(list.map(item => item.category).filter(Boolean))].sort();
+  return `<div class="filters"><input id="search" type="search" aria-label="${text('search')}" placeholder="${text('search')}" value="${esc(s.search)}">
+    <select id="category" aria-label="${text('category')}"><option value="">${text('all')}</option>${opts(categories.map(id => ({ id, name:id })), s.category)}</select>
+    ${scanner ? btn('scan', 'scan', 'search') : ''}</div>`;
+}
+export function catalogue(s) {
+  const list = s.products.filter(item => Boolean(item.archived) === s.archived);
+  const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
+  return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
+    + `<div class="actions">${btn('import')}${btn(s.archived ? 'catalogue' : 'archived', 'toggleArchive', '', 'quiet')}</div>
+    ${filters(s,list,true)}<div class="product-grid">${products.map(item => `<article class="card product">
+      <div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
+      <p>${[item.location,item.unit,item.barcode].filter(Boolean).map(esc).join(' · ')}</p><div class="actions">
+      ${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('')}</div>
+    ${products.length ? '' : empty('noProducts')}`;
+}
+export function settings(s) {
+  const current = s.profile.restaurants.find(item => item.id === s.rid);
+  return heading('settings', s.profile.admin ? btn('edit','editRestaurant',s.rid) : '')
+    + `<div class="cards"><section class="card panel"><h2>${text('department')}</h2><ul class="plain">${s.departments.map(d =>
+      `<li>${esc(d.name)}${btn('edit','editDepartment',d.id,'quiet')}</li>`).join('')}</ul>
+      ${btn('addDepartment','editDepartment','','primary')}</section>
+    <section class="card panel"><h2>${text('section')}</h2><ul class="plain">${s.sections.map(part =>
+      `<li>${esc(part.name)}${btn('edit','editSection',part.id,'quiet')}</li>`).join('')}</ul>
+      ${btn('addSection','editSection','','primary')}</section>
+    <section class="card panel"><h2>${text('staff')}</h2><ul class="plain">${s.staff.map(person =>
+      `<li><span>${esc(person.name)} · ${text(person.role)}</span>${s.profile.admin ? btn('edit','editStaff',person.id,'quiet') : ''}</li>`).join('')}</ul>
+      ${s.profile.admin ? btn('staff','editStaff','','primary') : ''}</section>
+    </div><p class="muted">${esc(current?.name)}</p>`;
+}
+export function reports(s) {
+  const report = s.report;
+  const choice = opts(s.months.map(month => ({ ...month, name: monthName(month.id) })), s.reportMonth || s.month);
+  return heading('reports') + `<div class="actions">${btn('backup','backup')}${btn('activity','activity')}</div>
+    ${s.months.length ? form('report', `<div class="inline">${field('month', `<select name="month">${choice}</select>`)}${submit('load')}</div>`) : empty('noSessions')}
+    ${report ? `<div class="heading"><h2>${monthName(report.month)}</h2>${btn('exportCsv','exportCsv')}</div>
+    ${report.prior ? `<p>${text('previous')} · ${monthName(report.prior)}</p>` : `<p>${text('baseline')}</p>`}
+    <div class="cards">${[['department',report.departments],['employee',report.employees]].map(([label, rows]) =>
+      `<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${rows.map(row =>
+        `<li><span>${esc(row.label)}</span><strong>${row.done}/${row.total} · ${row.percent}%</strong></li>`).join('')}</ul></section>`).join('')}</div>
+    <div class="table-wrap"><table><thead><tr>${['section','product','quantity','previous','difference'].map(k=>`<th>${text(k)}</th>`).join('')}</tr></thead>
+    <tbody>${report.rows.map(row => `<tr><td>${esc(row.section)}</td><td>${esc(row.name)}</td><td>${row.missing ? text('missing') : measure(row.current)}</td>
+    <td>${measure(row.previous)}</td><td>${row.difference === undefined ? '—' : measure(row.difference)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+export function dialogContent(s, kind, id) {
+  if (kind === 'editProduct') {
+    const item = s.products.find(product => product.id === id) || {};
+    return [id ? 'edit' : 'addProduct', form(kind, `<input type="hidden" name="id" value="${esc(id)}">
+      ${field('name', input('name',item.name,'required maxlength="120"'))}
+      ${field('barcode',input('barcode',item.barcode,'maxlength="100" inputmode="numeric"'))}
+      <div class="actions">${btn('scan','scan','product')}${btn('lookup')}</div>
+      ${field('label','<input name="label" type="file" accept="image/*" capture="environment">')}
+      <div class="split">${field('category',input('category',item.category,'required maxlength="80"'))}
+      ${field('unit',input('unit',item.unit,'required maxlength="40"'))}
+      ${field('location',input('location',item.location,'maxlength="100"'))}
+      ${field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section)}</select>`)}
+      ${field('starting',input('baseline',s.productBaselines.get(id),'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>
+      ${item.photo ? `<div class="thumbnail">${photo(item)}</div><label><input type="checkbox" name="removePhoto"> ${text('removePhoto')}</label>` : ''}
+      ${field('photo','<input name="photo" type="file" accept="image/*">')}${submit()}`)];
+  }
+  if (kind === 'editStaff') {
+    const person = s.staff.find(row => row.id === id);
+    return ['staff', form(kind, field('staffUid',input('uid',id,`required maxlength="128" ${id ? 'readonly' : ''}`))
+      + field('staffName',input('name',person?.name,'required maxlength="80"'))
+      + field('role',`<select name="role">${opts(['employee','manager'].map(id=>({id,name:t(id)})),person?.role)}</select>`)
+      + `<div class="actions">${submit()}${id ? btn('remove','removeStaff',id) : ''}</div>`)];
+  }
+  if (kind === 'import') return ['import', form(kind, `<p>${text('importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
+    ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
+    ${submit('import')}`)];
+  if (kind === 'correct') return ['correct', form(kind,
+    `<input name="product" type="hidden" value="${esc(id)}">`
+    + field('quantity',input('quantity',s.counts.get(id)?.quantity,'type="number" min="0" max="1000000" step="any" required'))
+    + field('reason',input('reason','','required maxlength="1000"')) + submit())];
+  const groups = { editRestaurant: ['restaurant',s.profile.restaurants], newRestaurant:['newRestaurant',[]],
+    editDepartment:['department',s.departments], editSection:['section',s.sections] };
+  const [title, list] = groups[kind];
+  const row = list.find(item => item.id === id);
+  return [title, form(kind, `<input type="hidden" name="id" value="${esc(id)}">`
+    + field('name',input('name',row?.name,'required maxlength="100"'))
+    + (kind === 'editSection' ? field('department',`<select name="department" required><option value="">${text('choose')}</option>${opts(s.departments,row?.department)}</select>`) : '')
+    + submit())];
+}
