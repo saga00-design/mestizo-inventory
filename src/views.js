@@ -20,7 +20,7 @@ const languageSelect = () => `<select id="language" aria-label="${text('language
 const badge = status => `<span class="badge ${esc(status)}">${text(status)}</span>`;
 const photo = item => item.photo && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(item.photo)
   ? `<img src="${esc(item.photo)}" alt="" loading="lazy">`
-  : '<div class="photo-placeholder" aria-hidden="true"><img src="/icon-192.png" alt=""></div>';
+  : `<div class="photo-placeholder"><span>${text('noPhoto')}</span></div>`;
 const measure = value => value === undefined ? text('uncounted') : esc(new Intl.NumberFormat(language()).format(value));
 const form = (name, content) => `<form data-form="${name}" class="form">${content}</form>`;
 const sectionLabel = (section, staff, user) => section.assignee === user ? text('yours')
@@ -30,17 +30,17 @@ const status = () => `<span class="connection ${navigator.onLine ? 'online' : 'o
 
 export function shell(s, content) {
   return `<header class="masthead"><div class="mast-inner">
-    <div class="brand"><img src="/icon-192.png" alt=""><span>${text('brand')}</span></div>
+    <div class="brand"><img src="/icon-192.webp" alt=""><span>${text('brand')}</span></div>
     <div class="utility">${status()}${languageSelect()}${s.user ? btn('signOut', 'signOut', '', 'quiet') : ''}</div>
     </div></header>${s.user && s.profile ? `<div class="workspace">
     ${s.profile.restaurants.length ? `<select id="restaurant" aria-label="${text('restaurant')}">${opts(s.profile.restaurants, s.rid)}</select>` : ''}
-    ${s.profile.admin ? btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
+    ${s.profile.admin ? btn('camdenImport', 'camdenImport', '', 'primary') + btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
     ${s.rid ? `<nav aria-label="${text('dashboard')}">${(s.manage ? ['dashboard','catalogue','reports','settings'] : ['dashboard']).map(key =>
       `<button type="button" data-action="tab" data-value="${key}" ${s.tab === key ? 'aria-current="page"' : ''}>${text(key)}</button>`).join('')}</nav>` : ''}
     </div>` : ''}<main id="main">${content}</main>`;
 }
 export function loginView(configured) {
-  return `<section class="auth card"><img class="auth-icon" src="/icon-192.png" alt="">
+  return `<section class="auth card"><img class="auth-icon" src="/icon-192.webp" alt="">
     <h1>${text('brand')}</h1>${configured ? form('login',
       field('email', input('email', '', 'type="email" autocomplete="username" required'))
       + field('password', input('password', '', 'type="password" autocomplete="current-password" required'))
@@ -99,9 +99,10 @@ function countView(s, monthly) {
     return `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body">
       <div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
       <p>${[item.location,item.unit,item.barcode].filter(Boolean).map(esc).join(' · ')}</p>
+      ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
       ${s.manage ? `<dl class="metrics"><div><dt>${text('previous')}</dt><dd>${measure(previous)}</dd></div>
       <div><dt>${text('difference')}</dt><dd>${row && previous !== undefined ? measure(row.quantity - previous) : '—'}</dd></div></dl>` : ''}
-      ${active ? field('quantity', `<input data-count="${esc(item.id)}" type="number" min="0" max="1000000" step="any" inputmode="decimal" placeholder="${text('uncounted')}" value="${esc(row?.quantity)}">`)
+      ${active ? field('nextCount', `<input data-count="${esc(item.id)}" type="number" min="0" max="1000000" step="any" inputmode="decimal" placeholder="${text('uncounted')}" value="${esc(row?.quantity)}">`)
       : `<p><strong>${measure(row?.quantity)}</strong></p>`}
       ${managerReview ? btn('correct', 'correct', item.id, 'quiet') : ''}
       </div></article>`;
@@ -117,13 +118,16 @@ function filters(s, list, scanner) {
 export function catalogue(s) {
   const list = s.products.filter(item => Boolean(item.archived) === s.archived);
   const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
+  const sections = s.archived ? [{id:'',name:t('archived')}] : s.sections;
+  const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
+    <p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>
+    ${item.countDate ? `<p class="muted">${esc(item.countDate)}</p>` : ''}
+    ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
+    <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
-    + `<div class="actions">${btn('import')}${btn(s.archived ? 'catalogue' : 'archived', 'toggleArchive', '', 'quiet')}</div>
-    ${filters(s,list,true)}<div class="product-grid">${products.map(item => `<article class="card product">
-      <div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
-      <p>${[item.location,item.unit,item.barcode].filter(Boolean).map(esc).join(' · ')}</p><div class="actions">
-      ${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('')}</div>
-    ${products.length ? '' : empty('noProducts')}`;
+    + `<div class="actions">${btn('import')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
+    + sections.map(section=>{const items=products.filter(item=>s.archived || item.section===section.id);return `<section><div class="heading"><h2>${esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
+    + (products.length?'':empty('noProducts'));
 }
 export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
@@ -154,6 +158,7 @@ export function reports(s) {
     <td>${measure(row.previous)}</td><td>${row.difference === undefined ? '—' : measure(row.difference)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 export function dialogContent(s, kind, id) {
+  if (kind === 'camdenImport') return ['camdenImport', form(kind, `<p>${text('camdenImportHelp')}</p><input name="sheet" required type="file" accept=".json,application/json">${submit('camdenImport')}`)];
   if (kind === 'editProduct') {
     const item = s.products.find(product => product.id === id) || {};
     return [id ? 'edit' : 'addProduct', form(kind, `<input type="hidden" name="id" value="${esc(id)}">
@@ -167,7 +172,7 @@ export function dialogContent(s, kind, id) {
       ${field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section)}</select>`)}
       ${field('starting',input('baseline',s.productBaselines.get(id),'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>
       ${item.photo ? `<div class="thumbnail">${photo(item)}</div><label><input type="checkbox" name="removePhoto"> ${text('removePhoto')}</label>` : ''}
-      ${field('photo','<input name="photo" type="file" accept="image/*">')}${submit()}`)];
+      ${field('notes',input('notes',item.notes,'maxlength="1000"'))}${field('photo','<input name="photo" type="file" accept="image/*">')}${submit()}`)];
   }
   if (kind === 'editStaff') {
     const person = s.staff.find(row => row.id === id);

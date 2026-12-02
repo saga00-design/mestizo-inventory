@@ -1,4 +1,11 @@
 const strings = {
+  camdenImport: ['Import Camden kitchen & bar','Importar cocina y bar de Camden','क्याम्डेन किचन र बार आयात'],
+  camdenImportHelp: ['Select the private Camden inventory JSON file. Imports the two sections, photos, notes and starting counts without publishing them.','Selecciona el JSON privado de inventario de Camden. Importa las dos secciones, fotos, notas y conteos iniciales sin publicarlos.','निजी क्याम्डेन JSON फाइल छान्नुहोस्। दुई खण्ड, फोटो, टिप्पणी र सुरुका गणना आयात हुन्छन्।'],
+  camdenReplaceConfirm: ['Replace the active Camden catalogue with only Bar Inventory and Kitchen Inventory? Other items will be archived; history will be kept.','¿Reemplazar el catálogo activo por solo Bar y Cocina? Los demás productos se archivarán; se conservará el historial.','सक्रिय सूचीलाई बार र किचनले बदल्ने? पुरानो इतिहास सुरक्षित रहनेछ।'],
+  stockCount: ['Stock count','Conteo de existencias','मौज्दात गणना'],
+  nextCount: ['Next count','Próximo conteo','अर्को गणना'],
+  notes: ['Notes','Notas','टिप्पणी'],
+  noPhoto: ['No photo supplied','Sin foto proporcionada','फोटो उपलब्ध छैन'],
   brand: ['Mestizo Inventory', 'Inventario Mestizo', 'मेस्टिसो मौज्दात'],
   signIn: ['Sign in', 'Iniciar sesión', 'साइन इन'],
   signOut: ['Sign out', 'Cerrar sesión', 'साइन आउट'],

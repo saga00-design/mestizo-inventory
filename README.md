@@ -59,11 +59,15 @@ The Firebase CLI downloads its official emulator from `storage.googleapis.com` i
 4. Sign in as the administrator, add the restaurant **Mestizo Camden**, then create its departments and inventory sections. Create email/password staff accounts in Firebase Authentication and grant their restaurant access in **Restaurant setup → Staff access** using their Firebase UIDs. Repeat for additional restaurants.
 5. Add products or import an inventory file. Create the monthly session when the catalogue and sections are ready. Starting a month freezes the products, displayed thumbnails, and starting quantities for that month's count.
 
+### Camden kitchen and bar inventory (private import)
+
+Sign in with the existing administrator, then select **Import Camden kitchen & bar** and choose the privately delivered `Mestizo_Camden_Inventory_Import.json`. The importer creates or reuses Mestizo Camden, creates Bar Inventory and Kitchen Inventory, preserves item photographs, names, source date, categories, notes and starting counts in Firestore, and archives unrelated active items/sections. Prior sessions are retained. It does not create a fake previous count or populate future counts. The import file must never be committed to this public repository. Verify the imported catalogue before starting a new monthly session. The original workbooks remain the authoritative sources.
+
 ### Catalogue and imports
 
 Use CSV or the first worksheet of an `.xlsx` file. The header names are `name,category,unit,location,barcode,section,quantity`. Name, category and unit are required. Set a section on each row or pick a default section in the import dialog. Format barcodes as text in Excel to preserve leading zeroes. A blank starting quantity is unknown and numeric zero is a known zero. Rows match existing items by section and barcode or by section and name for items without barcodes. Retrying a partially interrupted import with the same file uses these matches. If the same drink is stocked in two sections, create one catalogue entry for each count location.
 
-[The prototype catalogue](examples/mestizo-camden-catalogue.csv) contains 227 distinct product records from the original scanner. It has no quantities, barcodes or photographs because those data were not in the repository. Assign rows to their actual sections before importing. To reuse an existing product image, upload it on the product form. The app compresses it to a JPEG thumbnail, which is stored in Firestore so this workflow does not require Cloud Storage.
+The former prototype catalogue has been removed from the active source tree. Use only the supplied Camden inventory package for the initial Bar and Kitchen catalogue. No inventory quantities, notes or product photographs are stored in this public repository.
 
 The scanner uses ZXing with manual barcode entry as a fallback. Managers can look up a barcode using Open Food Facts and UPCitemdb, or suggest a name from a label photo using Tesseract in the browser. These optional tools depend on camera permissions, browser support, connectivity and provider availability. Barcode lookups send only the barcode to the provider, and label recognition processes the selected image in the browser.
 

@@ -17,7 +17,7 @@ export default defineConfig({
     enforce: 'post',
     generateBundle(_options, bundle) {
       const worker = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
-      const assets = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png',
+      const assets = ['/', '/manifest.json', '/icon-192.webp', '/icon-512.webp',
         ...Object.keys(bundle).filter(name => name.startsWith('assets/')).map(name => '/' + name)];
       const digest = createHash('sha256').update(worker).update(assets.join('\n'));
       for (const name of assets.slice(1, 4)) {

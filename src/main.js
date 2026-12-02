@@ -4,6 +4,7 @@ import { t, language, setLanguage } from './i18n.js';
 import * as view from './views.js';
 import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
 import { parseInventory, csv, download } from './spreadsheets.js';
+import { readCamden } from './camden-import.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -81,7 +82,7 @@ async function refreshConfiguration() {
   const groups = ['departments','sections','staff','products','baselines'];
   const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name => db.listRestaurant(rid,name)));
   if (version !== restaurantVersion) return;
-  Object.assign(state, { departments, sections, staff, products, productBaselines: new Map(baselines.map(item => [item.id,item.quantity])) });
+  Object.assign(state, { departments: departments.filter(d => !d.archived), sections: sections.filter(s => !s.archived), staff, products, productBaselines: new Map(baselines.map(item => [item.id,item.quantity])) });
   render();
 }
 function openRestaurant(rid) {
@@ -364,7 +365,7 @@ async function handleForm(kind, values) {
     case 'session': {
       const plans = state.sections.map(part => {
         const items = state.products.filter(product => product.section === part.id && !product.archived).map(
-          ({ id, name, category, unit, location = '', barcode = '', photo = '' }) => ({ id, name, category, unit, location, barcode, photo }),
+          ({ id, name, category, unit, location = '', barcode = '', photo = '', notes = '' }) => ({ id, name, category, unit, location, barcode, photo, notes }),
         );
         return {
           id: part.id, name: part.name, department: state.departments.find(group => group.id === part.department)?.name || '',
@@ -398,8 +399,41 @@ async function handleForm(kind, values) {
       if (values.photo.size) photo = await compressPhoto(values.photo);
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
       const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
-        barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, archived:old?.archived || false };
+        barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
       await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
+      break;
+    }
+    case 'camdenImport': {
+      if (!state.profile?.admin) throw new Error('permission');
+      let pack;
+      try { pack = await readCamden(values.sheet); } catch { throw new Error('importInvalid'); }
+      const existing = state.profile.restaurants.find(r => r.name.trim().toLowerCase() === 'mestizo camden');
+      const target = existing?.id || 'mestizo-camden';
+      if (!confirm(`${t('camdenReplaceConfirm')} (${pack.rows.length})`)) return;
+      // Keep historical sessions and their immutable snapshots. Only replace the active catalogue.
+      try {
+        if (!existing) await db.saveRestaurant(target,'Mestizo Camden');
+        const [oldDepartments,oldSections,oldProducts,oldBaselines] = await Promise.all(['departments','sections','products','baselines'].map(group=>db.listRestaurant(target,group)));
+        const activeIds = new Set(pack.sections.map(s=>s.id));
+        for (const section of pack.sections) {
+          await db.saveConfig(target,'departments',section.id,{name:section.name,archived:false});
+          await db.saveConfig(target,'sections',section.id,{name:section.name,department:section.id,archived:false});
+        }
+        const existingBaseline = new Map(oldBaselines.map(b=>[b.id,b.quantity]));
+        // Retry a partial import without resetting any updated starting quantities on an already imported product.
+        const importedIds = new Set(oldProducts.filter(p=>p.countDate===pack.countDate).map(p=>p.id));
+        for (const row of pack.rows) if (!importedIds.has(row.id) || !existingBaseline.has(row.id)) await db.saveProduct(target,row.id,row.fields,row.baseline);
+        const keep = new Set(pack.rows.map(row=>row.id));
+        for (const p of oldProducts) if (!keep.has(p.id) && !p.archived) {
+          const {id,updatedAt,updatedBy,...fields}=p;
+          await db.saveProduct(target,id,{...fields,archived:true});
+        }
+        for (const part of oldSections) if (!activeIds.has(part.id) && !part.archived) await db.saveConfig(target,'sections',part.id,{name:part.name,department:part.department,archived:true});
+        for (const d of oldDepartments) if (!activeIds.has(d.id) && !d.archived) await db.saveConfig(target,'departments',d.id,{name:d.name,archived:true});
+      } catch { await refreshConfiguration(); throw new Error('importPartial'); }
+      state.profile = await db.loadProfile(state.user);
+      openRestaurant(target);
+      state.tab = 'catalogue';
       break;
     }
     case 'import': {

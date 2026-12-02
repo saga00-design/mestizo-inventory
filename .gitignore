@@ -5,3 +5,6 @@ dist/
 .env.local
 .env.*.local
 dist-emulator/
+
+# Never commit the real Camden stock counts or photos
+Mestizo_Camden_Inventory_Import.json
