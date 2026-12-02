@@ -409,10 +409,11 @@ async function handleForm(kind, values) {
       try { pack = await readCamden(values.sheet); } catch { throw new Error('importInvalid'); }
       const existing = state.profile.restaurants.find(r => r.name.trim().toLowerCase() === 'mestizo camden');
       const target = existing?.id || 'mestizo-camden';
+      if (existing && (await db.listRestaurant(target,'sessions')).some(s=>s.status==='open')) throw new Error('camdenOpenSession');
       if (!confirm(`${t('camdenReplaceConfirm')} (${pack.rows.length})`)) return;
-      // Keep historical sessions and their immutable snapshots. Only replace the active catalogue.
+      // Remove unrelated catalogue records only after importing the replacement. Keep historical sessions and snapshots.
       try {
-        if (!existing) await db.saveRestaurant(target,'Mestizo Camden');
+        if (!existing || existing.name !== 'Mestizo Camden') await db.saveRestaurant(target,'Mestizo Camden');
         const [oldDepartments,oldSections,oldProducts,oldBaselines] = await Promise.all(['departments','sections','products','baselines'].map(group=>db.listRestaurant(target,group)));
         const activeIds = new Set(pack.sections.map(s=>s.id));
         for (const section of pack.sections) {
@@ -424,12 +425,13 @@ async function handleForm(kind, values) {
         const importedIds = new Set(oldProducts.filter(p=>p.countDate===pack.countDate && !p.archived).map(p=>p.id));
         for (const row of pack.rows) if (!importedIds.has(row.id) || !existingBaseline.has(row.id)) await db.saveProduct(target,row.id,row.fields,row.baseline);
         const keep = new Set(pack.rows.map(row=>row.id));
-        for (const p of oldProducts) if (!keep.has(p.id) && !p.archived) {
-          const {id,updatedAt,updatedBy,...fields}=p;
-          await db.saveProduct(target,id,{...fields,archived:true});
-        }
-        for (const part of oldSections) if (!activeIds.has(part.id) && !part.archived) await db.saveConfig(target,'sections',part.id,{name:part.name,department:part.department,archived:true});
-        for (const d of oldDepartments) if (!activeIds.has(d.id) && !d.archived) await db.saveConfig(target,'departments',d.id,{name:d.name,archived:true});
+        const obsolete = [
+          ...oldProducts.filter(p=>!keep.has(p.id)).map(p=>['products',p.id]),
+          ...oldBaselines.filter(b=>!keep.has(b.id)).map(b=>['baselines',b.id]),
+          ...oldSections.filter(s=>!activeIds.has(s.id)).map(s=>['sections',s.id]),
+          ...oldDepartments.filter(d=>!activeIds.has(d.id)).map(d=>['departments',d.id]),
+        ];
+        if (obsolete.length) await db.removeCamdenCatalogue(target,obsolete);
       } catch { await refreshConfiguration(); throw new Error('importPartial'); }
       state.profile = await db.loadProfile(state.user);
       openRestaurant(target);

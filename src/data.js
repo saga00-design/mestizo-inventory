@@ -138,6 +138,19 @@ export function saveProduct(rid, id, fields, baseline) {
   audit(rid, batch, { kind: 'catalogue', target: id });
   return batch.commit();
 }
+// Called only by the explicit global-administrator Camden replacement action.
+export async function removeCamdenCatalogue(rid, entries) {
+  const groups = ['products','baselines','sections','departments'];
+  for (let start=0;start<entries.length;start+=100) {
+    const batch=writeBatch(db);
+    for (const [group,id] of entries.slice(start,start+100)) {
+      if (!groups.includes(group)) throw new Error('permission');
+      batch.delete(ref(restaurant(rid,group,id)));
+      audit(rid,batch,{kind:group==='products'||group==='baselines'?'catalogue':'configuration',entity:group,target:id,operation:'removedByCamdenImport'});
+    }
+    await batch.commit();
+  }
+}
 export function importProducts(rid, rows) {
   return rows.reduce((previous, row) => previous.then(() => saveProduct(rid, row.id, row.fields, row.baseline)), Promise.resolve());
 }

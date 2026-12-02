@@ -96,15 +96,19 @@ service cloud.firestore {
       }
       match /departments/{id} {
         allow read, create, update: if manager(rid);
+        allow delete: if admin() && get(/databases/$(database)/documents/restaurants/$(rid)).data.name == 'Mestizo Camden';
       }
       match /sections/{id} {
         allow read, create, update: if manager(rid);
+        allow delete: if admin() && get(/databases/$(database)/documents/restaurants/$(rid)).data.name == 'Mestizo Camden';
       }
       match /products/{id} {
         allow read, create, update: if manager(rid);
+        allow delete: if admin() && get(/databases/$(database)/documents/restaurants/$(rid)).data.name == 'Mestizo Camden';
       }
       match /baselines/{id} {
         allow read, create, update: if manager(rid);
+        allow delete: if admin() && get(/databases/$(database)/documents/restaurants/$(rid)).data.name == 'Mestizo Camden';
       }
       match /sessions/{sid} {
         allow read: if manager(rid) || (member(rid) && resource.data.status == 'open');

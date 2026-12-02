@@ -61,7 +61,7 @@ The Firebase CLI downloads its official emulator from `storage.googleapis.com` i
 
 ### Camden kitchen and bar inventory (private import)
 
-Sign in with the existing administrator, then select **Import Camden kitchen & bar** and choose the privately delivered `Mestizo_Camden_Inventory_Import.json`. The importer creates or reuses Mestizo Camden, creates Bar Inventory and Kitchen Inventory, preserves item photographs, names, source date, categories, notes and starting counts in Firestore, and archives unrelated active items/sections. Prior sessions are retained. It does not create a fake previous count or populate future counts. The import file must never be committed to this public repository. Verify the imported catalogue before starting a new monthly session. The original workbooks remain the authoritative sources.
+Sign in with the existing administrator, then select **Import Camden kitchen & bar** and choose the privately delivered `Mestizo_Camden_Inventory_Import.json`. The importer creates or reuses Mestizo Camden, creates Bar Inventory and Kitchen Inventory, preserves item photographs, names, source date, categories, notes and starting counts in Firestore, and deletes unrelated catalogue products, baselines, departments and sections only after the replacement import succeeds. The action requires a global administrator, confirmation and no open Camden stock count. Prior finalised sessions and audit history are retained. It does not create a fake previous count or populate future counts. The import file must never be committed to this public repository. Verify the imported catalogue before starting a new monthly session. The original workbooks remain the authoritative sources.
 
 ### Catalogue and imports
 

@@ -1,7 +1,8 @@
 const strings = {
   camdenImport: ['Import Camden kitchen & bar','Importar cocina y bar de Camden','क्याम्डेन किचन र बार आयात'],
   camdenImportHelp: ['Select the private Camden inventory JSON file. Imports the two sections, photos, notes and starting counts without publishing them.','Selecciona el JSON privado de inventario de Camden. Importa las dos secciones, fotos, notas y conteos iniciales sin publicarlos.','निजी क्याम्डेन JSON फाइल छान्नुहोस्। दुई खण्ड, फोटो, टिप्पणी र सुरुका गणना आयात हुन्छन्।'],
-  camdenReplaceConfirm: ['Replace the active Camden catalogue with only Bar Inventory and Kitchen Inventory? Other items will be archived; history will be kept.','¿Reemplazar el catálogo activo por solo Bar y Cocina? Los demás productos se archivarán; se conservará el historial.','सक्रिय सूचीलाई बार र किचनले बदल्ने? पुरानो इतिहास सुरक्षित रहनेछ।'],
+  camdenOpenSession: ['Finish the open Camden stock count before replacing its catalogue.','Finaliza el conteo abierto de Camden antes de reemplazar el catálogo.','सूची बदल्नु अघि खुला क्याम्डेन गणना पूरा गर्नुहोस्।'],
+  camdenReplaceConfirm: ['Replace the active Camden catalogue with only Bar Inventory and Kitchen Inventory? Other catalogue items and sections will be deleted; historical counts will be kept.','¿Reemplazar el catálogo activo por solo Bar y Cocina? Se eliminarán los demás productos y secciones; se conservará el historial.','सक्रिय सूचीलाई बार र किचनले बदल्ने? अन्य सूची वस्तुहरू हटाइनेछन्; पुरानो इतिहास सुरक्षित रहनेछ।'],
   stockCount: ['Stock count','Conteo de existencias','मौज्दात गणना'],
   nextCount: ['Next count','Próximo conteo','अर्को गणना'],
   notes: ['Notes','Notas','टिप्पणी'],
