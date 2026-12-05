@@ -1,6 +1,6 @@
 // Exports use only the authenticated inventory records already read from Firestore.
 const encoder = new TextEncoder();
-export const columns = ['Department','Section','Item ID','Item','Category','Unit','Location','Barcode','Stock count','Next count','Difference','Notes','Stock count date','Count month','Section status','Photo'];
+export const columns = ['Department','Section','Item ID','Item','Category','Unit','Location','Barcode','Stock count','Next count','Difference','Notes','Stock count date','Count month','Section status','Photo','Supplier','Cost price (GBP)','Stock value (GBP)','Next stock value (GBP)','Source total cost (GBP)'];
 export function exportRows(records, photoFiles = false) {
   const files = [];
   const rows = records.map((record,index) => {
@@ -12,7 +12,7 @@ export function exportRows(records, photoFiles = false) {
       files.push({name:filename,bytes});
       photo=filename;
     }
-    return [record.department,record.section,record.id,record.name,record.category,record.unit,record.location,record.barcode,record.previous,record.current,record.difference,record.notes,record.countDate,record.month,record.status,photo].map(value=>value??'');
+    return [record.department,record.section,record.id,record.name,record.category,record.unit,record.location,record.barcode,record.previous,record.current,record.difference,record.notes,record.countDate,record.month,record.status,photo,record.supplier,record.costPrice,record.stockValue,record.nextValue,record.sourceTotalCost].map(value=>value??'');
   });
   return {rows:[columns,...rows],files};
 }

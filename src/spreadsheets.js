@@ -1,7 +1,8 @@
 import Papa from 'papaparse';
+import { fbFields } from './fb-stock.js';
 
 const clean = value => String(value ?? '').trim();
-export async function parseInventory(file, sections, products, defaultSection = '') {
+export async function parseInventory(file, sections, products, defaultSection = '', fb = false) {
   const range = file.name.toLowerCase().endsWith('.xlsx')
     ? await (await import('read-excel-file/browser')).readSheet(file)
     : await new Promise((resolve, reject) => Papa.parse(file, {
@@ -10,7 +11,7 @@ export async function parseInventory(file, sections, products, defaultSection = 
       error: reject,
     }));
   const [header = [], ...rows] = range;
-  const columns = header.map(value => clean(value).toLowerCase());
+  const columns = header.map(value => clean(value).replace(/^\uFEFF/,'').toLowerCase());
   if (!['name','category','unit'].every(name => columns.includes(name)) || !rows.length) throw new Error('importInvalid');
   const seen = new Set();
   const byName = new Map(sections.map(section => [section.name.toLowerCase(), section.id]));
@@ -37,6 +38,8 @@ export async function parseInventory(file, sections, products, defaultSection = 
         name: entry.name, category: entry.category, unit: entry.unit, section,
         barcode: entry.barcode || '', location: entry.location || '',
         photo: existing?.photo || '', archived: existing?.archived || false,
+        ...(existing?.countDate?{countDate:existing.countDate}:{}),
+        ...(fb?fbFields(entry,existing):{notes:entry.notes??existing?.notes??''}),
       },
     });
   }

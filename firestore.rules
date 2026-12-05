@@ -136,8 +136,10 @@ service cloud.firestore {
           allow read: if manager(rid);
           allow create: if manager(rid) && !exists(sessionPath(rid, sid))
             && section in getAfter(sessionPath(rid,sid)).data.required
-            && request.resource.data.keys().hasOnly(['quantities'])
-            && request.resource.data.quantities is map && request.resource.data.quantities.size() <= 200;
+            && request.resource.data.keys().hasOnly(['quantities','prices','suppliers'])
+            && request.resource.data.quantities is map && request.resource.data.quantities.size() <= 300
+            && (!('prices' in request.resource.data) || (request.resource.data.prices is map && request.resource.data.prices.size() <= 300))
+            && (!('suppliers' in request.resource.data) || (request.resource.data.suppliers is map && request.resource.data.suppliers.size() <= 300));
         }
         match /sections/{section} {
           allow read: if manager(rid) || (member(rid) && isOpen(rid,sid)
@@ -149,7 +151,7 @@ service cloud.firestore {
             && request.resource.data.keys().hasOnly(['name','department','items','productIds','status','assignee','round','reason','event','updatedAt','updatedBy'])
             && request.resource.data.items is list && request.resource.data.productIds is list
             && request.resource.data.items.size() == request.resource.data.productIds.size()
-            && request.resource.data.productIds.size() <= 200
+            && request.resource.data.productIds.size() <= 300
             && request.resource.data.status == 'notStarted' && request.resource.data.assignee == ''
             && request.resource.data.round == 'r' && request.resource.data.reason == ''
             && request.resource.data.event == '' && stamped(request.resource.data);

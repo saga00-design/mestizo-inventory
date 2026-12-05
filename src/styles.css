@@ -130,3 +130,5 @@ dialog video { width: 100%; min-height: 120px; background: var(--ink); border-ra
 .workspace nav.inventory-tabs button { border-color:var(--line); }
 .workspace nav.inventory-tabs button[aria-current] { background:var(--wine); color:var(--white); border-color:var(--wine); }
 .inventory-label { color:var(--wine); font-weight:600; margin:.1rem 0 .65rem; }
+
+.location-tabs{display:flex;gap:.45rem;flex-wrap:wrap;margin:.7rem 0}.location-tabs button[aria-current]{background:var(--wine);color:var(--white);border-color:var(--wine)}

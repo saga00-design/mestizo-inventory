@@ -12,5 +12,5 @@ test('two inventory tabs remain one restaurant, with isolated ledger ids',()=>{
  assert.equal(inventoryFor([old],'camden','fb'),undefined);
  assert.equal(venueWorkspace([fb],'camden','equipment'),fb);
  assert.deepEqual(venueChoices([fb]),[{id:'camden',name:'Mestizo Camden'}]);
- assert.deepEqual(starterSections().map(s=>s.id),['food','beverage']);
+ assert.deepEqual(starterSections().map(s=>s.id),['food','bar-1','bar-2','bodega-esquina']);
 });

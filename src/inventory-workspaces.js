@@ -1,3 +1,4 @@
+import { drinkSections } from './fb-stock.js';
 // A food & beverage workspace is a separate stock ledger of the same venue.
 // Reuse the existing Firestore permission and stock-count model, without moving legacy records.
 export const isFB = row => row?.inventoryType==='fb' && typeof row.parentRestaurant==='string' && row.parentRestaurant.length>0;
@@ -20,5 +21,5 @@ export function venueWorkspace(rows,parent,preferred='equipment'){
   return inventoryFor(rows,parent,preferred)||inventoryFor(rows,parent,preferred==='fb'?'equipment':'fb');
 }
 export function starterSections(){
-  return [{id:'food',name:'Food',department:'food'},{id:'beverage',name:'Beverage',department:'beverage'}];
+  return [{id:'food',name:'Food',department:'food'},...drinkSections];
 }

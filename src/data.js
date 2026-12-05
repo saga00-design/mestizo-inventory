@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { fbId, isFB, starterSections } from './inventory-workspaces.js';
+import { drinkSections } from './fb-stock.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -90,6 +91,7 @@ export async function listRestaurantConfirmed(rid,name){
   return (await read(group(restaurant(rid,name)))).docs.map(unpack);
 }
 export const listSessionSections = (rid, month) => read(session(rid, month, 'sections'));
+export const listSessionValuation = (rid, month) => read(session(rid,month,'baselines'));
 export const watchSessions = (rid, manage, callback, error) =>
   watch(restaurant(rid, 'sessions'), manage ? [] : [where('status', '==', 'open')], callback, error);
 export function watchSections(rid, month, manage, callback, error) {
@@ -130,13 +132,30 @@ export async function createFBWorkspace(parent){
     }
     const name=base.data().name;
     tx.set(ref(restaurant(rid)),{name:name+' — F&B Stock',venueName:name,inventoryType:'fb',parentRestaurant:parent,...stamp()});
+    for(const id of ['food','beverage'])tx.set(ref(restaurant(rid,'departments',id)),{name:id==='food'?'Food':'Beverage',archived:false,...stamp()});
     for(const part of starterSections()){
-      tx.set(ref(restaurant(rid,'departments',part.department)),{name:part.name,archived:false,...stamp()});
       tx.set(ref(restaurant(rid,'sections',part.id)),{name:part.name,department:part.department,archived:false,...stamp()});
     }
     audit(rid,tx,{kind:'configuration',entity:'restaurant',target:rid,operation:'createFB'});
   });
   return rid;
+}
+// Create only missing locations, and never modify the equipment workspace.
+export async function ensureDrinkSections(rid){
+ const venue=await getDocFromServer(ref(restaurant(rid)));
+ if(!isFB(venue.data()))throw new Error('inventoryAccess');
+ const [parts,depts]=await Promise.all([listRestaurantConfirmed(rid,'sections'),listRestaurantConfirmed(rid,'departments')]);
+ const batch=writeBatch(db);let changed=false;
+ if(!depts.some(d=>d.id==='beverage')){
+   batch.set(ref(restaurant(rid,'departments','beverage')),{name:'Beverage',archived:false,...stamp()});changed=true;
+ }
+ for(const part of drinkSections){
+   if(parts.some(s=>!s.archived&&s.name.trim().toLowerCase()===part.name.toLowerCase()))continue;
+   if(parts.some(s=>s.id===part.id))throw new Error('inventoryConflict');
+   batch.set(ref(restaurant(rid,'sections',part.id)),{name:part.name,department:part.department,archived:false,...stamp()});changed=true;
+ }
+ if(changed){audit(rid,batch,{kind:'configuration',entity:'sections',target:'drinks'});await batch.commit();}
+ return (await listRestaurantConfirmed(rid,'sections')).filter(s=>!s.archived);
 }
 export function saveStaff(rid, uid, name, role) {
   const batch = writeBatch(db);
@@ -178,12 +197,20 @@ export async function removeCamdenCatalogue(rid, entries) {
     await batch.commit();
   }
 }
-export function importProducts(rid, rows) {
-  return rows.reduce((previous, row) => previous.then(() => saveProduct(rid, row.id, row.fields, row.baseline)), Promise.resolve());
+export async function importProducts(rid, rows) {
+  for(let i=0;i<rows.length;i+=20){
+    const batch=writeBatch(db);
+    for(const row of rows.slice(i,i+20)){
+      batch.set(ref(restaurant(rid,'products',row.id)),{...row.fields,...stamp()});
+      if(row.baseline!==undefined)batch.set(ref(restaurant(rid,'baselines',row.id)),{quantity:row.baseline,...stamp()});
+      audit(rid,batch,{kind:'catalogue',target:row.id});
+    }
+    await batch.commit();
+  }
 }
 
 export async function createSession(rid, month, plans) {
-  if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 200)) {
+  if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 300)) {
     throw new Error('sessionLimit');
   }
   await runTransaction(db, async transaction => {
@@ -193,13 +220,13 @@ export async function createSession(rid, month, plans) {
     transaction.set(monthly, {
       status: 'open', required: plans.map(plan => plan.id), approvalCount: 0, lastApproved: '', event, ...stamp(),
     });
-    for (const { id, name, department, items, starting } of plans) {
+    for (const { id, name, department, items, starting, prices = {}, suppliers = {} } of plans) {
       transaction.set(ref(section(rid, month, id)), {
         name, department, items, productIds: items.map(item => item.id), status: 'notStarted',
         assignee: '', round: 'r', reason: '', event: '', ...stamp(),
       });
-      if (Object.keys(starting).length) {
-        transaction.set(ref(session(rid, month, 'baselines', id)), { quantities: starting });
+      if (Object.keys(starting).length || Object.keys(prices).length || Object.keys(suppliers).length) {
+        transaction.set(ref(session(rid, month, 'baselines', id)), { quantities: starting, ...(Object.keys(prices).length?{prices}:{}), ...(Object.keys(suppliers).length?{suppliers}:{}) });
       }
     }
   });

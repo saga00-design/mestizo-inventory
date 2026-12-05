@@ -1,6 +1,7 @@
 import { t, language } from './i18n.js';
 import { catalogueGroups } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
+import { locationTabs, valueOf } from './fb-stock.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -122,19 +123,26 @@ function filters(s, list, scanner) {
     <select id="category" aria-label="${text('category')}"><option value="">${text('all')}</option>${opts(categories.map(id => ({ id, name:id })), s.category)}</select>
     ${scanner ? btn('scan', 'scan', 'search') : ''}</div>`;
 }
+const money=value=>typeof value==='number'?esc(new Intl.NumberFormat(language(),{style:'currency',currency:'GBP'}).format(value)):'—';
 export function catalogue(s) {
-  const list = s.products.filter(item => Boolean(item.archived) === s.archived);
+  const fb=isFB(s.profile.restaurants.find(r=>r.id===s.rid));
+  const tabs=fb?locationTabs(s.sections,s.products):[];
+  const selected=fb&&!s.archived&&s.locationFilter&&s.locationFilter!=='all'?s.locationFilter:'';
+  const locationNav=fb&&!s.archived?`<nav class="location-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}>${esc(part.name)} · ${s.products.filter(p=>p.section===part.id&&!p.archived).length}</button>`).join('')}<button type="button" data-action="locationFilter" data-value="all" ${!selected?'aria-current="page"':''}>${text('all')}</button></nav>`:'';
+  const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected));
   const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
-  const sections = catalogueGroups(s.sections,products,s.archived);
+  const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,products,s.archived);
   const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
     <p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>
+    ${fb?`<p>${text('supplier')}: ${esc(item.supplier||'—')}</p><p>${text('costPrice')}: ${money(item.costPrice)} · ${text('stockValue')}: ${money(valueOf(s.productBaselines.get(item.id),item.costPrice))}</p>`:''}
     ${item.countDate ? `<p class="muted">${esc(item.countDate)}</p>` : ''}
     ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${s.products.filter(p=>!p.archived).length} ${text('product')}</p>`
-    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
+    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
+    + (fb?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
     + sections.map(section=>{const items=section.items;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
     + (products.length?'':empty('noProducts'));
 }
@@ -159,6 +167,7 @@ export function reports(s) {
   return heading('reports') + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p><div class="actions">${btn('backup','backup')}${btn('activity','activity')}</div>
     ${s.months.length ? form('report', `<div class="inline">${field('month', `<select name="month">${choice}</select>`)}${submit('load')}</div>`) : empty('noSessions')}
     ${report ? `<div class="heading"><h2>${monthName(report.month)}</h2><div class="actions">${btn('exportCsv','exportCsv')}${btn('exportExcel','exportReportExcel','','primary')}</div></div>
+    ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<p>${text('nextValue')}: ${money(report.rows.reduce((sum,r)=>sum+(r.nextValue??0),0))} · ${text('knownValueOnly')}</p>`:''}
     ${report.prior ? `<p>${text('previous')} · ${monthName(report.prior)}</p>` : `<p>${text('baseline')}</p>`}
     <div class="cards">${[['department',report.departments],['employee',report.employees]].map(([label, rows]) =>
       `<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${rows.map(row =>
@@ -179,8 +188,9 @@ export function dialogContent(s, kind, id) {
       <div class="split">${field('category',input('category',item.category,'required maxlength="80"'))}
       ${field('unit',input('unit',item.unit,'required maxlength="40"'))}
       ${field('location',input('location',item.location,'maxlength="100"'))}
-      ${field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section)}</select>`)}
+      ${field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section||s.locationFilter)}</select>`)}
       ${field('starting',input('baseline',s.productBaselines.get(id),'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>
+      ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<div class="split">${field('supplier',input('supplier',item.supplier,'maxlength="120"'))}${field('costPrice',input('costPrice',item.costPrice,'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>`:''}
       ${item.photo ? `<div class="thumbnail">${photo(item)}</div><label><input type="checkbox" name="removePhoto"> ${text('removePhoto')}</label>` : ''}
       ${field('notes',input('notes',item.notes,'maxlength="1000"'))}${field('photo','<input name="photo" type="file" accept="image/*">')}${submit()}`)];
   }
@@ -191,7 +201,7 @@ export function dialogContent(s, kind, id) {
       + field('role',`<select name="role">${opts(['employee','manager'].map(id=>({id,name:t(id)})),person?.role)}</select>`)
       + `<div class="actions">${submit()}${id ? btn('remove','removeStaff',id) : ''}</div>`)];
   }
-  if (kind === 'import') return ['import', form(kind, `<p>${text('importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
+  if (kind === 'import') return ['import', form(kind, `<p>${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbImportHelp':'importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
     ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
     ${submit('import')}`)];
   if (kind === 'correct') return ['correct', form(kind,

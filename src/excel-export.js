@@ -12,7 +12,7 @@ const esc=v=>String(v??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufff
 const rel=(id,type,target)=>`<Relationship Id="${id}" Type="${R}/${type}" Target="${esc(target)}"/>`;
 const rels=body=>`${declaration}<Relationships xmlns="${P}">${body}</Relationships>`;
 const col=i=>String.fromCharCode(65+i);
-const fields=[['Photo','photo',18],['Category','category',23],['Item','name',43],['Stock count','previous',15],['Next count','current',15],['Difference','difference',15],['Notes','notes',44],['Department','department',23],['Section','section',23],['Unit','unit',13],['Location','location',20],['Barcode','barcode',20],['Stock count date','countDate',18],['Count month','month',16],['Section status','status',21],['Item ID','id',32]];
+const fields=[['Photo','photo',18],['Category','category',23],['Item','name',43],['Stock count','previous',15],['Next count','current',15],['Difference','difference',15],['Notes','notes',44],['Department','department',23],['Section','section',23],['Unit','unit',13],['Location','location',20],['Barcode','barcode',20],['Stock count date','countDate',18],['Count month','month',16],['Section status','status',21],['Item ID','id',32],['Supplier','supplier',23],['Cost price (GBP)','costPrice',18],['Stock value (GBP)','stockValue',18],['Next stock value (GBP)','nextValue',20],['Source total cost (GBP)','sourceTotalCost',22]];
 function cell(value,ref,style){
   if(typeof value==='number'&&Number.isFinite(value))return `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
   if(value===undefined||value===null||value==='')return `<c r="${ref}" s="${style}"/>`;

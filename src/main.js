@@ -9,6 +9,7 @@ import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
+import { drinkSections, valueOf, fbFields } from './fb-stock.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -27,7 +28,7 @@ const state = {
   months: [], parts: [], products: [], departments: [], sections: [], staff: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
   report: null, reportMonth: '', search: '', category: '', archived: false,
-  configLoading:false, configError:'', configVerified:false, profileError:'',
+  configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'',
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
 let restaurantVersion = 0, accountVersion = 0, configVersion = 0;
@@ -89,9 +90,10 @@ function clearRestaurant() {
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
     departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '',
-    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false,
+    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'',
   });
 }
+function fbActive(){return isFB(state.profile?.restaurants.find(r=>r.id===state.rid));}
 async function refreshConfiguration() {
   const { rid, manage } = state;
   if (!rid || !manage) return;
@@ -105,6 +107,7 @@ async function refreshConfiguration() {
     if(version!==restaurantVersion||request!==configVersion)return;
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
       staff,products,productBaselines:new Map(baselines.map(item=>[item.id,item.quantity])),configVerified:true});
+    if(fbActive()&&!state.locationFilter)state.locationFilter=sections.find(s=>s.name==='Bar 1'&&!s.archived)?.id||'all';
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -281,9 +284,10 @@ async function transition(action, changes = {}) {
 
 async function computeReport(month) {
   const rid = state.rid;
-  const [previous, parts] = await Promise.all([
+  const [previous, parts, valuation] = await Promise.all([
     db.previousCounts(rid,month),
     db.listSessionSections(rid,month),
+    fbActive()?db.listSessionValuation(rid,month):Promise.resolve([]),
   ]);
   const baselines = new Map(previous.baselines.map(item => [item.id,item.quantity]));
   const rows = [];
@@ -306,7 +310,9 @@ async function computeReport(month) {
     for (const item of part.items) {
       const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
       const current = counts.get(item.id);
+      const privateData=valuation.find(v=>v.id===part.id),costPrice=privateData?.prices?.[item.id];
       rows.push({ section: part.name, department: part.department, id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status,
+        ...(fbActive()?{supplier:privateData?.suppliers?.[item.id],costPrice,stockValue:valueOf(old,costPrice),nextValue:valueOf(current,costPrice)}:{}),
         current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
     }
   }
@@ -367,6 +373,7 @@ async function exportCatalogue(withPhotos=false) {
     const part=sections.find(s=>s.id===p.section), previous=base.get(p.id), current=counts.get(p.id);
     return {...p,section:part?.name||'',department:departments.find(d=>d.id===part?.department)?.name||'',
       previous,current,difference:previous===undefined||current===undefined?undefined:current-previous,
+      ...(fbActive()?{stockValue:valueOf(previous,p.costPrice),nextValue:valueOf(current,p.costPrice)}:{}),
       month:statuses.has(p.id)?latest?.id||'':'',status:statuses.get(p.id)||''};
   }).sort((a,b)=>a.section.localeCompare(b.section)||String(a.category||'').localeCompare(String(b.category||''))||String(a.name||'').localeCompare(String(b.name||'')));
   downloadInventory(records,`${rid}-catalogue-${new Date().toISOString().slice(0,10)}`,withPhotos);
@@ -380,6 +387,7 @@ async function handleAction(action, value) {
       break;
     case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
     case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'locationFilter': state.locationFilter=value;clearFilters();render();break;
     case 'switchInventory': {
       if(writes.size){notify('saving');break;}
       const current=state.profile.restaurants.find(row=>row.id===state.rid);
@@ -467,6 +475,7 @@ async function handleForm(kind, values) {
           items,
           starting: Object.fromEntries(items.filter(item => state.productBaselines.has(item.id))
             .map(item => [item.id, state.productBaselines.get(item.id)])),
+          ...(fbActive()?{prices:Object.fromEntries(state.products.filter(p=>p.section===part.id&&!p.archived&&typeof p.costPrice==='number').map(p=>[p.id,p.costPrice])),suppliers:Object.fromEntries(state.products.filter(p=>p.section===part.id&&!p.archived&&p.supplier).map(p=>[p.id,p.supplier]))}:{}),
         };
       });
       const populated=plans.filter(part=>part.items.length);
@@ -498,6 +507,7 @@ async function handleForm(kind, values) {
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
       const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
         barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
+      if(fbActive())Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
       await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
       break;
     }
@@ -538,10 +548,22 @@ async function handleForm(kind, values) {
     }
     case 'import': {
       let rows;
-      try { rows = await parseInventory(values.sheet,state.sections,state.products,values.defaultSection); }
+      const fb=fbActive();
+      try {
+        const proposed=fb?[...state.sections,...drinkSections.filter(d=>!state.sections.some(s=>s.name.toLowerCase()===d.name.toLowerCase()))]:state.sections;
+        rows=await parseInventory(values.sheet,proposed,state.products,values.defaultSection,fb);
+      }
       catch { throw new Error('importInvalid'); }
       if (!confirm(`${t('importConfirm')} (${rows.length})`)) return;
-      try { await db.importProducts(rid,rows); }
+      try {
+        if(fb){
+          const sections=await db.ensureDrinkSections(rid);
+          const products=await db.listRestaurantConfirmed(rid,'products');
+          rows=await parseInventory(values.sheet,sections,products,values.defaultSection,true);
+        }
+        await db.importProducts(rid,rows);
+        if(fb&&state.rid===rid)state.locationFilter='';
+      }
       catch { await refreshConfiguration(); throw new Error('importPartial'); }
       break;
     }
