@@ -101,3 +101,7 @@ npx firebase deploy --project mestizo-inventory --only firestore:rules,firestore
 ```
 
 Keep the project on Spark. The target is £0/month within Firebase's no-cost quotas. No Cloud Functions, Cloud Storage, billing account or paid scheduler is required. Firestore reads, writes and retained images consume free quota. Session creation supports up to 100 sections and 200 products per section, subject to Firestore document and request size limits. Photos count toward those limits. If Spark quotas are exhausted, affected features may become unavailable until their quotas reset or data usage is reduced.
+
+## Deploy from the official Firebase Cloud Shell
+
+Open the existing Firebase project in its console, launch Cloud Shell and clone this development branch. Run `bash scripts/deploy-cloud-shell.sh` to verify billing is disabled, the database location, SDK configuration, tests and production build before approving deployment. Run `python3 scripts/setup-existing-admin.py` to grant the existing Firebase Authentication user the app administrator role if missing. The script requires explicit confirmation, never creates an authentication user, and does not print credentials. Import the private Camden package once from Initial Camden catalogue setup. From then on use Catalogue to add/edit/delete items (removal is reversible and preserves history), and Start new monthly count to reuse the permanent catalogue. No monthly upload is required.

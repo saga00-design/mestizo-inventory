@@ -34,7 +34,7 @@ export function shell(s, content) {
     <div class="utility">${status()}${languageSelect()}${s.user ? btn('signOut', 'signOut', '', 'quiet') : ''}</div>
     </div></header>${s.user && s.profile ? `<div class="workspace">
     ${s.profile.restaurants.length ? `<select id="restaurant" aria-label="${text('restaurant')}">${opts(s.profile.restaurants, s.rid)}</select>` : ''}
-    ${s.profile.admin ? btn('camdenImport', 'camdenImport', '', 'primary') + btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
+    ${s.profile.admin ? (!s.profile.restaurants.length ? btn('camdenImport', 'camdenImport', '', 'primary') : '') + btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
     ${s.rid ? `<nav aria-label="${text('dashboard')}">${(s.manage ? ['dashboard','catalogue','reports','settings'] : ['dashboard']).map(key =>
       `<button type="button" data-action="tab" data-value="${key}" ${s.tab === key ? 'aria-current="page"' : ''}>${text(key)}</button>`).join('')}</nav>` : ''}
     </div>` : ''}<main id="main">${content}</main>`;
@@ -51,8 +51,8 @@ export function dashboard(s) {
   const monthPicker = monthly ? `<select id="month" aria-label="${text('month')}">${opts(
     s.months.map(month => ({ ...month, name: monthName(month.id) })), s.month,
   )}</select>` : '';
-  const newMonth = s.manage ? form('session', `<div class="inline">${field('month', input('month', s.defaultMonth, 'type="month" required'))}${submit('createMonth')}</div>`) : '';
-  if (!monthly) return heading('dashboard') + newMonth + empty('noSessions');
+  const newMonth = s.manage && s.products.some(p=>!p.archived) ? form('session', `<div class="inline">${field('month', input('month', s.defaultMonth, 'type="month" required'))}${submit('createMonth')}</div>`) : '';
+  if (!monthly) return heading('dashboard') + (s.manage && !s.products.some(p=>!p.archived) ? `<p>${text('catalogueFirst')}</p>${s.profile.admin ? btn('camdenImport','camdenImport','','primary') : ''}${btn('catalogue','tab','catalogue')}` : newMonth) + empty('noSessions');
   if (s.part) return countView(s, monthly);
   const progress = Math.round(monthly.approvalCount * 100 / monthly.required.length);
   return heading('dashboard', monthPicker) + `<section class="card summary"><div><span>${monthName(monthly.id)}</span>
@@ -131,7 +131,7 @@ export function catalogue(s) {
 }
 export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
-  return heading('settings', s.profile.admin ? btn('edit','editRestaurant',s.rid) : '')
+  return heading('settings', s.profile.admin ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
     + `<div class="cards"><section class="card panel"><h2>${text('department')}</h2><ul class="plain">${s.departments.map(d =>
       `<li>${esc(d.name)}${btn('edit','editDepartment',d.id,'quiet')}</li>`).join('')}</ul>
       ${btn('addDepartment','editDepartment','','primary')}</section>

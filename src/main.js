@@ -339,6 +339,7 @@ async function handleAction(action, value) {
     case 'archive': {
       online();
       const { id, updatedAt, updatedBy, ...fields } = state.products.find(product => product.id === value);
+      if (!fields.archived && !confirm(t('removeProductConfirm'))) return;
       await db.saveProduct(state.rid,id,{ ...fields, archived: !fields.archived });
       await refreshConfiguration();
       break;
@@ -363,6 +364,7 @@ async function handleForm(kind, values) {
   const rid = state.rid;
   switch (kind) {
     case 'session': {
+      if (!state.products.some(p=>!p.archived)) throw new Error('catalogueFirst');
       const plans = state.sections.map(part => {
         const items = state.products.filter(product => product.section === part.id && !product.archived).map(
           ({ id, name, category, unit, location = '', barcode = '', photo = '', notes = '' }) => ({ id, name, category, unit, location, barcode, photo, notes }),
@@ -374,6 +376,7 @@ async function handleForm(kind, values) {
             .map(item => [item.id, state.productBaselines.get(item.id)])),
         };
       });
+      if (!plans.some(part=>part.items.length)) throw new Error('catalogueFirst');
       if (plans.some(part => JSON.stringify(part).length > 850_000) || JSON.stringify(plans).length > 8_000_000) throw new Error('planSize');
       await db.createSession(rid,values.month,plans);
       if (rid === state.rid) openMonth(values.month);
