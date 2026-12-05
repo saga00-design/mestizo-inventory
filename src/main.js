@@ -6,6 +6,7 @@ import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
 import { parseInventory, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
+import { preferredRestaurant } from './catalogue-display.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -18,9 +19,13 @@ const state = {
   months: [], parts: [], products: [], departments: [], sections: [], staff: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
   report: null, reportMonth: '', search: '', category: '', archived: false,
+  configLoading:false, configError:'', configVerified:false, profileError:'',
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
-let restaurantVersion = 0, accountVersion = 0;
+let restaurantVersion = 0, accountVersion = 0, configVersion = 0;
+function routeKey(){return 'mestizo-route-v1:'+state.user?.uid;}
+function savedRoute(){try{return JSON.parse(localStorage.getItem(routeKey())||'{}')||{};}catch{return {};}}
+function saveRoute(){if(!state.user||!state.rid)return;try{localStorage.setItem(routeKey(),JSON.stringify({rid:state.rid,tab:state.tab}));}catch{}}
 const writes = new Map();
 const failedCounts = new Set();
 
@@ -33,7 +38,10 @@ function render({ preserveFocus = true } = {}) {
   const views = { dashboard: view.dashboard, catalogue: view.catalogue, settings: view.settings, reports: view.reports };
   const content = state.loading ? view.empty('loading')
     : !state.user ? view.loginView(db.configured)
-      : !state.rid ? view.empty('noAccess') : views[state.tab](state);
+      : state.profileError ? `<p role="alert">${view.text('loadProfileFailed')} (${view.esc(state.profileError)})</p>${view.btn('retryFirebase','retryProfile','','primary')}`
+      : !state.rid ? view.empty('noAccess') : state.manage && state.configLoading && !state.configVerified ? view.empty('loadingCatalogue')
+      : state.manage && state.configError ? `<p role="alert">${view.text('loadCatalogueFailed')} (${view.esc(state.configError)})</p>${view.btn('retryFirebase','refreshCatalogue','','primary')}`
+      : views[state.tab](state);
   app.innerHTML = view.shell(state, content);
   if (selector) {
     const field = app.querySelector(selector);
@@ -73,18 +81,29 @@ function clearRestaurant() {
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
     departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '',
-    archived: false, productBaselines: new Map(),
+    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false,
   });
 }
 async function refreshConfiguration() {
   const { rid, manage } = state;
   if (!rid || !manage) return;
-  const version = restaurantVersion;
-  const groups = ['departments','sections','staff','products','baselines'];
-  const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name => db.listRestaurant(rid,name)));
-  if (version !== restaurantVersion) return;
-  Object.assign(state, { departments: departments.filter(d => !d.archived), sections: sections.filter(s => !s.archived), staff, products, productBaselines: new Map(baselines.map(item => [item.id,item.quantity])) });
+  const version = restaurantVersion, request = ++configVersion;
+  state.configLoading=true; state.configError='';
   render();
+  const groups = ['departments','sections','staff','products','baselines'];
+  try {
+    const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name =>
+      db.listRestaurantConfirmed(rid,name).catch(error=>{throw Object.assign(new Error(name),{code:error.code||'unknown'});})));
+    if(version!==restaurantVersion||request!==configVersion)return;
+    Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
+      staff,products,productBaselines:new Map(baselines.map(item=>[item.id,item.quantity])),configVerified:true});
+  }catch(error){
+    if(version!==restaurantVersion||request!==configVersion)return;
+    state.configError=error.message+': '+(error.code||'unknown');
+    throw error;
+  }finally{
+    if(version===restaurantVersion&&request===configVersion){state.configLoading=false;render();}
+  }
 }
 function openRestaurant(rid) {
   clearRestaurant();
@@ -92,6 +111,9 @@ function openRestaurant(rid) {
   if (!restaurant) { render(); return; }
   state.rid = rid;
   state.manage = state.profile.admin || restaurant.role === 'manager';
+  const saved=savedRoute();
+  state.tab=state.manage ? (saved.rid===rid&&['dashboard','catalogue','reports','settings'].includes(saved.tab)?saved.tab:'catalogue'):'dashboard';
+  saveRoute();
   const version = restaurantVersion;
   stopMonths = db.watchSessions(rid, state.manage, rows => {
     if (version !== restaurantVersion) return;
@@ -344,7 +366,9 @@ async function handleAction(action, value) {
       if (writes.size) { notify('saving'); break; }
       await db.logout();
       break;
-    case 'tab': clearPart(); state.tab = value; render(); break;
+    case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
+    case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
     case 'section': selectPart(state.parts.find(part => part.id === value)); break;
     case 'back': clearPart(); render(); break;
     case 'close': dialog.close(); break;
@@ -472,7 +496,7 @@ async function handleForm(kind, values) {
       } catch { await refreshConfiguration(); throw new Error('importPartial'); }
       state.profile = await db.loadProfile(state.user);
       openRestaurant(target);
-      state.tab = 'catalogue';
+      state.tab = 'catalogue'; saveRoute();
       break;
     }
     case 'import': {
@@ -566,17 +590,19 @@ document.addEventListener('change', async event => {
     }
   } catch (error) { showError(field.name === 'label' ? new Error('ocrError') : error); }
 });
-window.addEventListener('online', () => render());
+window.addEventListener('online', () => { if(state.profileError && state.user) initialiseUser(state.user); else if(state.manage) refreshConfiguration().catch(showError); else render(); });
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&navigator.onLine&&state.manage&&!dialog.open&&!state.configLoading&&state.tab==='catalogue')refreshConfiguration().catch(showError);});
 window.addEventListener('offline', () => render());
 dialog.addEventListener('close', stopScan);
 setLanguage(language());
 render();
-if (db.configured) db.observeUser(async user => {
+async function initialiseUser(user) {
   const version = ++accountVersion;
   clearRestaurant();
   if (dialog.open) dialog.close();
   state.user = user;
   state.profile = null;
+  state.profileError='';
   state.loading = Boolean(user);
   render();
   if (!user) return;
@@ -586,14 +612,16 @@ if (db.configured) db.observeUser(async user => {
     state.profile = profile;
     if (profile.language) setLanguage(profile.language);
     state.loading = false;
-    openRestaurant(profile.restaurants[0]?.id);
+    openRestaurant(preferredRestaurant(profile.restaurants,savedRoute().rid));
   } catch (error) {
     if (version !== accountVersion) return;
     state.loading = false;
+    state.profileError=error.code||'unknown';
     render();
     showError(error);
   }
-});
+}
+if(db.configured)db.observeUser(initialiseUser);
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

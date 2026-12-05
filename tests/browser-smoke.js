@@ -44,7 +44,7 @@ async function login(current, email) {
   await current.getByLabel('Email', { exact:true }).fill(email);
   await current.getByLabel('Password', { exact:true }).fill(password);
   await current.getByRole('button',{name:'Sign in',exact:true}).click();
-  await current.getByRole('heading',{name:'Stock counts',exact:true}).waitFor();
+  await current.getByRole('heading',{name:email.startsWith('manager-')?'Catalogue':'Stock counts',exact:true}).waitFor();
 }
 
 try {
@@ -72,6 +72,10 @@ try {
   await Promise.all([login(page,employee.email),login(managerPage,manager.email)]);
   await managerPage.getByRole('button',{name:'Catalogue',exact:true}).click();
   await managerPage.getByRole('heading',{name:'Test Mezcal',exact:true}).waitFor();
+  await managerPage.reload();
+  await managerPage.getByRole('heading',{name:'Test Mezcal',exact:true}).waitFor();
+  const secondDevice = await browser.newContext({viewport:{width:390,height:844}});
+  try { const mobile = await secondDevice.newPage(); await login(mobile,manager.email); await mobile.getByRole('heading',{name:'Test Mezcal',exact:true}).waitFor(); } finally { await secondDevice.close(); }
   await managerPage.getByRole('button',{name:'Import CSV or Excel',exact:true}).click();
   await managerPage.locator('input[name=sheet]').setInputFiles({
     name:'existing-inventory.csv', mimeType:'text/csv',
@@ -87,7 +91,7 @@ try {
   await ginger.locator('img[src^="data:image/jpeg"]').waitFor();
   await managerPage.getByRole('button',{name:'Stock counts',exact:true}).click();
   await managerPage.getByLabel('Month', { exact:true }).fill(month);
-  await managerPage.getByRole('button',{name:'Start a monthly session'}).click();
+  await managerPage.getByRole('button',{name:'Start new monthly count'}).click();
   await managerPage.getByRole('heading',{name:'Main bar',exact:true}).waitFor();
   await page.getByRole('button',{name:'Open section',exact:true}).click();
   await page.getByRole('button',{name:'Start counting',exact:true}).click();

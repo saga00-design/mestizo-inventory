@@ -109,3 +109,7 @@ Open the existing Firebase project in its console, launch Cloud Shell and clone 
 ### Export inventory with photographs
 
 Administrators and managers can download the entire active catalogue (both departments, independent of filters) from Catalogue, or a selected month from Reports. Export CSV includes image data URLs in the Photo column; spreadsheet applications may truncate long image data. Export CSV + photos (ZIP) is recommended: it contains inventory.csv and the actual JPEG files in photos/, referenced by the Photo column. Catalogue export includes original starting quantities and the most recent session counts where available, with the month and section status. Monthly report uses the frozen session photos and notes. The existing JSON backup includes historical rounds, archived items and audit data. These downloads contain private inventory and should be stored securely. No database or billing changes are needed for this feature.
+
+### Catalogue persistence and refresh
+
+The saved catalogue is read from the server when online. Managers land in Catalogue on new devices; the last restaurant and screen are remembered locally per user, not the inventory itself. A failed read shows a persistent error with the affected collection and a retry action. A missing section no longer hides the products that refer to it. Refresh inventory is read-only. No re-import or deletion is necessary to recover a display problem.

@@ -1,4 +1,5 @@
 import { t, language } from './i18n.js';
+import { catalogueGroups } from './catalogue-display.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -118,15 +119,16 @@ function filters(s, list, scanner) {
 export function catalogue(s) {
   const list = s.products.filter(item => Boolean(item.archived) === s.archived);
   const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
-  const sections = s.archived ? [{id:'',name:t('archived')}] : s.sections;
+  const sections = catalogueGroups(s.sections,products,s.archived);
   const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
     <p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>
     ${item.countDate ? `<p class="muted">${esc(item.countDate)}</p>` : ''}
     ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
-    + `<div class="actions">${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportPhotos','exportCataloguePhotos','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
-    + sections.map(section=>{const items=products.filter(item=>s.archived || item.section===section.id);return `<section><div class="heading"><h2>${esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
+    + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${s.products.filter(p=>!p.archived).length} ${text('product')}</p>`
+    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportPhotos','exportCataloguePhotos','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
+    + sections.map(section=>{const items=section.items;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
     + (products.length?'':empty('noProducts'));
 }
 export function settings(s) {

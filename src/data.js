@@ -4,7 +4,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  connectFirestoreEmulator, collection, doc, getDoc, getDocFromCache, getDocs, getDocsFromCache, onSnapshot,
+  connectFirestoreEmulator, collection, doc, getDoc, getDocFromCache, getDocFromServer, getDocs, getDocsFromCache, getDocsFromServer, onSnapshot,
   query, where, runTransaction, serverTimestamp, setDoc, writeBatch, waitForPendingWrites,
   clearIndexedDbPersistence, terminate,
 } from 'firebase/firestore';
@@ -66,8 +66,8 @@ function audit(rid, writer, entry) {
 
 export async function loadProfile(user) {
   const offline = !navigator.onLine;
-  const get = offline ? getDocFromCache : getDoc;
-  const list = offline ? getDocsFromCache : getDocs;
+  const get = offline ? getDocFromCache : getDocFromServer;
+  const list = offline ? getDocsFromCache : getDocsFromServer;
   const optional = path => get(ref(path)).catch(error => {
     if (offline && error.code === 'unavailable') return null;
     throw error;
@@ -84,6 +84,10 @@ export async function loadProfile(user) {
 }
 export const saveLanguage = language => setDoc(ref(['users', actor()]), { language });
 export const listRestaurant = (rid, name) => read(restaurant(rid, name));
+export async function listRestaurantConfirmed(rid,name){
+  const read = navigator.onLine ? getDocsFromServer : getDocsFromCache;
+  return (await read(group(restaurant(rid,name)))).docs.map(unpack);
+}
 export const listSessionSections = (rid, month) => read(session(rid, month, 'sections'));
 export const watchSessions = (rid, manage, callback, error) =>
   watch(restaurant(rid, 'sessions'), manage ? [] : [where('status', '==', 'open')], callback, error);
