@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
 import { duplicatePlan, fingerprint } from './duplicate-stock.js';
+import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -253,6 +254,48 @@ export async function archiveDuplicateStock(rid,plan,onProgress=()=>{},shouldSto
    archived+=outcome.ok;changed+=outcome.skip;onProgress(archived,changed,Math.min(i+8,plan.length),plan.length);
  }
  return {archived,changed};
+}
+async function verifyDrinksReset(rid){
+ const [venue,admin]=await Promise.all([getDocFromServer(ref(restaurant(rid))),getDocFromServer(ref(['admins',actor()]))]);
+ if(!admin.exists()||!isFB(venue.data()))throw new Error('permission');
+ const sessions=await listRestaurantConfirmed(rid,'sessions');
+ if(sessions.some(s=>s.status==='open'))throw new Error('duplicateOpenSession');
+}
+export async function previewDrinksReset(rid){
+ await verifyDrinksReset(rid);
+ const [sections,products,baselines]=await Promise.all(['sections','products','baselines'].map(name=>listRestaurantConfirmed(rid,name)));
+ const quantities=new Map(baselines.map(b=>[b.id,b.quantity]));
+ const active=drinksResetPlan(sections,products);
+ const plan=active.map(row=>({id:row.id,section:row.section,signature:fingerprint(row,quantities.get(row.id)),updatedAt:row.updatedAt??null}));
+ const drinkIds=new Set(products.filter(p=>sections.some(s=>s.id===p.section&&drinksLocation(s))).map(p=>p.id));
+ const backup={schema:'mestizo-drinks-reset-v1',restaurant:rid,exportedAt:new Date().toISOString(),sections:sections.filter(drinksLocation),products:products.filter(p=>drinkIds.has(p.id)),baselines:baselines.filter(b=>drinkIds.has(b.id))};
+ return {plan,backup};
+}
+export async function resetDrinksCatalogue(rid,plan,progress=()=>{},shouldStop=()=>false){
+ await verifyDrinksReset(rid);
+ let archived=0,skipped=0;
+ for(let i=0;i<plan.length;i+=20){
+   if(shouldStop())throw new Error('importCancelled');
+   const slice=plan.slice(i,i+20);
+   const result=await runTransaction(db,async tx=>{
+     const [venue,admin]=await Promise.all([tx.get(ref(restaurant(rid))),tx.get(ref(['admins',actor()]))]);
+     if(!admin.exists()||!isFB(venue.data()))throw new Error('permission');
+     const ids=[...new Set(slice.map(row=>row.section))];
+     const sections=await Promise.all(ids.map(id=>tx.get(ref(restaurant(rid,'sections',id)))));
+     const allowed=new Set(sections.filter(s=>s.exists()&&drinksLocation(s.data())).map(s=>s.id));
+     const docs=await Promise.all(slice.map(async row=>({row,p:await tx.get(ref(restaurant(rid,'products',row.id))),b:await tx.get(ref(restaurant(rid,'baselines',row.id)))})));
+     let ok=0,skip=0;
+     for(const {row,p,b} of docs){
+       const item=p.data();
+       if(!item||item.archived||item.section!==row.section||!allowed.has(item.section)||fingerprint(item,b.data()?.quantity)!==row.signature){skip++;continue;}
+       tx.update(p.ref,{archived:true,resetArchived:true,...stamp()});
+       audit(rid,tx,{kind:'catalogue',target:row.id,operation:'resetDrinks'});ok++;
+     }
+     return {ok,skip};
+   });
+   archived+=result.ok;skipped+=result.skip;progress(archived,skipped,Math.min(i+20,plan.length),plan.length);
+ }
+ return {archived,skipped};
 }
 export async function createSession(rid, month, plans) {
   if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 300)) {

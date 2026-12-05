@@ -155,6 +155,7 @@ export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
   return heading('settings', s.profile.admin && !isFB(current) ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin && !isFB(current) ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
     + `<p class="inventory-label">${text(isFB(current)?'fbStock':'equipmentStock')}</p>`
+    + (s.profile.admin&&isFB(current)?`<div class="actions">${btn('resetDrinks','resetDrinks','','quiet')}</div>`:'')
     + `<div class="cards"><section class="card panel"><h2>${text('department')}</h2><ul class="plain">${s.departments.map(d =>
       `<li>${esc(d.name)}${btn('edit','editDepartment',d.id,'quiet')}</li>`).join('')}</ul>
       ${btn('addDepartment','editDepartment','','primary')}</section>

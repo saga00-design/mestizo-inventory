@@ -135,3 +135,7 @@ Use F&B Stock → Catalogue → Import CSV or Excel with the combined drinks CSV
 F&B Catalogue → Check duplicates previews exact same-location copies and conflicts. Only identical records and baseline quantities are eligible; archive is reversible and history is retained. Finish open F&B counts first. Conflicting prices, quantities or edits are not automatically merged. New F&B CSV IDs are deterministic per section and product identity; resume uses transactions to skip concurrently created IDs. Existing equipment data is unchanged.
 
 F&B Catalogue opens a single location at a time, with 30 products per page. Location tabs and total count use unique active stock identities per location; any additional duplicate documents remain explicitly reported for cleanup and valuations are hidden until duplicates are resolved. Exports still include all active location records.
+
+### Reset drinks before master catalogue migration
+
+Administrator only: F&B Stock → Restaurant setup → Reset drinks inventory. Download the scoped JSON backup, then type RESET DRINKS. The operation archives active records in the three drinks locations, preserving their baseline documents, existing history, staff and other inventories. It requires no open F&B session. Changed rows are skipped and reported. No permanent deletions or security-rule changes. Do not reimport the old location-specific catalogue after reset; a master-product importer is a separate migration.

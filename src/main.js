@@ -387,6 +387,30 @@ async function handleAction(action, value) {
       break;
     case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
     case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'resetDrinks': {
+      if(!state.profile?.admin||!fbActive())throw new Error('permission');
+      online();
+      const rid=state.rid,version=restaurantVersion,account=accountVersion;
+      const {plan,backup}=await db.previewDrinksReset(rid);
+      if(version!==restaurantVersion||account!==accountVersion)return;
+      dialog.innerHTML=`<div class="heading"><h2>${view.text('resetDrinks')}</h2>${view.btn('close','close','','quiet')}</div><p>${view.text('resetDrinksHelp')}</p><p><strong>${plan.length}</strong> ${view.text('savedRecords')}</p><button type="button" data-reset-backup>${view.text('backup')}</button><label class="field"><span>${view.text('resetDrinksType')}</span><input data-reset-word autocomplete="off"></label><button type="button" data-reset-confirm class="primary" disabled>${view.text('resetDrinksArchive')}</button><progress data-reset-progress max="${Math.max(plan.length,1)}" value="0"></progress><p data-reset-status role="status" aria-live="polite"></p>`;
+      dialog.showModal();
+      const backupButton=dialog.querySelector('[data-reset-backup]'),word=dialog.querySelector('[data-reset-word]'),button=dialog.querySelector('[data-reset-confirm]'),status=dialog.querySelector('[data-reset-status]'),progress=dialog.querySelector('[data-reset-progress]');
+      let downloaded=false,running=false;
+      const enable=()=>{button.disabled=running||!downloaded||word.value.trim()!=='RESET DRINKS'||!plan.length;};
+      word.addEventListener('input',enable);
+      backupButton.addEventListener('click',()=>{download(`${rid}-drinks-reset-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(backup,null,2),'application/json');downloaded=true;enable();});
+      button.addEventListener('click',async()=>{
+        if(button.disabled||running)return;
+        running=true;enable();word.disabled=true;
+        try{
+          const result=await db.resetDrinksCatalogue(rid,plan,(archived,skipped,done,total)=>{progress.value=done;status.textContent=`${archived}/${total} ${t('resetDrinksArchived')} · ${skipped} ${t('duplicateConflicts')}`;},()=>!dialog.open||version!==restaurantVersion||account!==accountVersion);
+          status.textContent=`${result.archived} ${t('resetDrinksArchived')} · ${result.skipped} ${t('duplicateConflicts')}`;
+        }catch(error){status.textContent=t('importPartial')+' '+(error.code||error.message||'');}
+        finally{if(version===restaurantVersion&&account===accountVersion)await refreshConfiguration().catch(()=>{});}
+      });
+      break;
+    }
     case 'checkDuplicates': {
       if(!state.manage||!fbActive())throw new Error('permission');
       online();
