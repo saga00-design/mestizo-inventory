@@ -1,17 +1,21 @@
 import Papa from 'papaparse';
 import { fbFields } from './fb-stock.js';
 import { stockIdentity, stableStockId } from './duplicate-stock.js';
+import { parseMasterRows } from './master-stock.js';
 
 const clean = value => String(value ?? '').trim();
-export async function parseInventory(file, sections, products, defaultSection = '', fb = false) {
-  const range = file.name.toLowerCase().endsWith('.xlsx')
+async function readInventoryFile(file){
+  return file.name.toLowerCase().endsWith('.xlsx')
     ? await (await import('read-excel-file/browser')).readSheet(file)
     : await new Promise((resolve, reject) => Papa.parse(file, {
       skipEmptyLines: 'greedy',
       complete: ({ data, errors }) => errors.length ? reject(new Error('importInvalid')) : resolve(data),
       error: reject,
     }));
-  return parseInventoryRows(range,sections,products,defaultSection,fb);
+}
+export async function parseMasterFile(file){return parseMasterRows(await readInventoryFile(file));}
+export async function parseInventory(file,sections,products,defaultSection='',fb=false){
+  return parseInventoryRows(await readInventoryFile(file),sections,products,defaultSection,fb);
 }
 export function parseInventoryRows(range,sections,products,defaultSection='',fb=false){
   const [header = [], ...rows] = range;

@@ -3,13 +3,14 @@ import * as db from './data.js';
 import { t, language, setLanguage } from './i18n.js';
 import * as view from './views.js';
 import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
-import { parseInventory, csv, download } from './spreadsheets.js';
+import { parseInventory, parseMasterFile, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
-import { drinkSections, valueOf, fbFields, selectedLocation } from './fb-stock.js';
+import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from './fb-stock.js';
+import { masterMode, masterId, projectStock } from './master-stock.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -94,6 +95,7 @@ function clearRestaurant() {
   });
 }
 function fbActive(){return isFB(state.profile?.restaurants.find(r=>r.id===state.rid));}
+function masterActive(){return masterMode(state.profile?.restaurants.find(r=>r.id===state.rid));}
 async function refreshConfiguration() {
   const { rid, manage } = state;
   if (!rid || !manage) return;
@@ -105,9 +107,10 @@ async function refreshConfiguration() {
     const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name =>
       db.listRestaurantConfirmed(rid,name).catch(error=>{throw Object.assign(new Error(name),{code:error.code||'unknown'});})));
     if(version!==restaurantVersion||request!==configVersion)return;
+    const projected=projectStock(products,baselines,sections);
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
-      staff,products,productBaselines:new Map(baselines.map(item=>[item.id,item.quantity])),configVerified:true});
-    if(fbActive())state.locationFilter=selectedLocation(state.sections,products,state.locationFilter);
+      staff,products:projected.products,productBaselines:projected.quantities,configVerified:true});
+    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -368,8 +371,8 @@ async function exportCatalogue(withPhotos=false) {
     }));
   }
   if(version!==restaurantVersion||!state.manage)throw new Error('permission');
-  const base=new Map(baselines.map(row=>[row.id,row.quantity]));
-  const records=products.filter(p=>!p.archived).map(p=>{
+  const projected=projectStock(products,baselines,sections),base=projected.quantities;
+  const records=projected.products.filter(p=>!p.archived).map(p=>{
     const part=sections.find(s=>s.id===p.section), previous=base.get(p.id), current=counts.get(p.id);
     return {...p,section:part?.name||'',department:departments.find(d=>d.id===part?.department)?.name||'',
       previous,current,difference:previous===undefined||current===undefined?undefined:current-previous,
@@ -485,8 +488,9 @@ async function handleAction(action, value) {
     case 'archive': {
       online();
       const { id, updatedAt, updatedBy, ...fields } = state.products.find(product => product.id === value);
-      if (!fields.archived && !confirm(t('removeProductConfirm'))) return;
-      await db.saveProduct(state.rid,id,{ ...fields, archived: !fields.archived });
+      if (!fields.archived && !confirm(t(fields.masterId?'masterArchiveConfirm':'removeProductConfirm'))) return;
+      if(fields.masterId)await db.archiveMasterProduct(state.rid,fields.masterId,!fields.archived);
+      else await db.saveProduct(state.rid,id,{ ...fields, archived: !fields.archived });
       await refreshConfiguration();
       break;
     }
@@ -557,8 +561,14 @@ async function handleForm(kind, values) {
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
       const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
         barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
-      if(fbActive())Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
-      await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
+      if(masterActive()&&(old?.masterId||drinkSections.some(s=>s.id===values.section))){
+        if(old?.masterId&&old.section!==values.section)throw new Error('inventoryAccess');
+        const {section,location,...shared}=fields;
+        await db.saveMasterProduct(rid,old?.masterId||masterId(fields.name),shared,section,baseline,stockNumber(values.costPrice),values.supplier,!old);
+      }else{
+        if(fbActive())Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
+        await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
+      }
       break;
     }
     case 'camdenImport': {
@@ -597,6 +607,20 @@ async function handleForm(kind, values) {
       break;
     }
     case 'import': {
+      if(masterActive()){
+        let rows;try{rows=await parseMasterFile(values.sheet);}catch{throw new Error('masterImportInvalid');}
+        if(!confirm(t('masterImportConfirm')+' ('+rows.length+')'))return;
+        const status=dialog.querySelector('[data-import-status]'),progress=dialog.querySelector('[data-import-progress]');
+        const version=restaurantVersion,account=accountVersion;
+        progress.hidden=false;progress.max=rows.length;progress.value=0;status.textContent=t('importPreparing');
+        try{
+          await db.ensureDrinkSections(rid);
+          const result=await db.importMasterProducts(rid,rows,(added,skipped,done,total)=>{progress.value=done;status.textContent=done+'/'+total+' · '+t('importSkipped')+' '+skipped;},()=>version!==restaurantVersion||account!==accountVersion||!dialog.open);
+          status.textContent=t('importFinished')+' '+(result.added+result.skipped)+'/'+rows.length;
+          if(version===restaurantVersion){state.locationFilter='';await refreshConfiguration();}
+        }catch(error){status.textContent=t('importPartial')+' '+(error.code||error.message);if(version===restaurantVersion)await refreshConfiguration().catch(()=>{});return;}
+        break;
+      }
       let rows;
       const fb=fbActive();
       const progress=dialog.querySelector('[data-import-progress]');

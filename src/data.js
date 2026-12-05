@@ -3,6 +3,7 @@ import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
 import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
+import { isMaster, masterMode, masterKey, masterEdit } from './master-stock.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -133,7 +134,7 @@ export async function createFBWorkspace(parent){
       return;
     }
     const name=base.data().name;
-    tx.set(ref(restaurant(rid)),{name:name+' — F&B Stock',venueName:name,inventoryType:'fb',parentRestaurant:parent,...stamp()});
+    tx.set(ref(restaurant(rid)),{name:name+' — F&B Stock',venueName:name,inventoryType:'fb',stockModel:'master-v1',parentRestaurant:parent,...stamp()});
     for(const id of ['food','beverage'])tx.set(ref(restaurant(rid,'departments',id)),{name:id==='food'?'Food':'Beverage',archived:false,...stamp()});
     for(const part of starterSections()){
       tx.set(ref(restaurant(rid,'sections',part.id)),{name:part.name,department:part.department,archived:false,...stamp()});
@@ -296,6 +297,61 @@ export async function resetDrinksCatalogue(rid,plan,progress=()=>{},shouldStop=(
    archived+=result.ok;skipped+=result.skip;progress(archived,skipped,Math.min(i+20,plan.length),plan.length);
  }
  return {archived,skipped};
+}
+// The clean master catalogue stores exactly one document per drink.
+async function verifyMaster(rid){
+ const venue=await getDocFromServer(ref(restaurant(rid)));
+ if(!isFB(venue.data())||!masterMode(venue.data()))throw new Error('masterWorkspaceRequired');
+ const sessions=await listRestaurantConfirmed(rid,'sessions');
+ if(sessions.some(s=>s.status==='open'))throw new Error('duplicateOpenSession');
+}
+export async function importMasterProducts(rid,rows,progress=()=>{},shouldStop=()=>false){
+ await verifyMaster(rid);
+ const existing=await listRestaurantConfirmed(rid,'products');
+ if(existing.some(p=>!isMaster(p)&&['bar-1','bar-2','bodega-esquina'].includes(p.section)))throw new Error('masterWorkspaceRequired');
+ const byName=new Set(existing.filter(isMaster).map(p=>masterKey(p.name)));
+ let added=0,skipped=0;
+ for(let i=0;i<rows.length;i+=20){
+   if(shouldStop())throw new Error('importCancelled');
+   const slice=rows.slice(i,i+20);
+   const result=await runTransaction(db,async tx=>{
+     const venue=await tx.get(ref(restaurant(rid)));
+     if(!masterMode(venue.data()))throw new Error('masterWorkspaceRequired');
+     const docs=await Promise.all(slice.map(row=>tx.get(ref(restaurant(rid,'products',row.id)))));
+     let count=0;
+     slice.forEach((row,j)=>{
+       if(docs[j].exists()||byName.has(masterKey(row.fields.name)))return;
+       tx.set(docs[j].ref,{...row.fields,...stamp()});
+       audit(rid,tx,{kind:'catalogue',target:row.id,operation:'importMasterDrink'});count++;
+     });
+     return count;
+   });
+   added+=result;skipped+=slice.length-result;
+   progress(added,skipped,Math.min(i+20,rows.length),rows.length);
+ }
+ return {added,skipped};
+}
+export async function saveMasterProduct(rid,id,fields,section,quantity,cost,supplier,creating){
+ const products=await listRestaurantConfirmed(rid,'products');
+ if(products.some(p=>isMaster(p)&&p.id!==id&&masterKey(p.name)===masterKey(fields.name)))throw new Error('masterDuplicate');
+ await runTransaction(db,async tx=>{
+   const venue=await tx.get(ref(restaurant(rid)));
+   if(!masterMode(venue.data()))throw new Error('masterWorkspaceRequired');
+   const target=ref(restaurant(rid,'products',id));
+   const old=await tx.get(target);
+   if(creating?old.exists():!isMaster(old.data()))throw new Error('masterDuplicate');
+   tx.set(target,{...masterEdit(old.data(),fields,section,quantity,cost,supplier),...stamp()});
+   audit(rid,tx,{kind:'catalogue',target:id});
+ });
+}
+export async function archiveMasterProduct(rid,id,archived){
+ await runTransaction(db,async tx=>{
+   const venue=await tx.get(ref(restaurant(rid))),target=ref(restaurant(rid,'products',id));
+   const item=await tx.get(target);
+   if(!masterMode(venue.data())||!isMaster(item.data()))throw new Error('masterWorkspaceRequired');
+   tx.update(target,{archived,...stamp()});
+   audit(rid,tx,{kind:'catalogue',target:id,operation:archived?'archiveMasterDrink':'restoreMasterDrink'});
+ });
 }
 export async function createSession(rid, month, plans) {
   if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 300)) {

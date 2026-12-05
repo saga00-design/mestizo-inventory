@@ -2,6 +2,7 @@ import { t, language } from './i18n.js';
 import { catalogueGroups } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
 import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage } from './fb-stock.js';
+import { masterMode, masterCount } from './master-stock.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -125,7 +126,7 @@ function filters(s, list, scanner) {
 }
 const money=value=>typeof value==='number'?esc(new Intl.NumberFormat(language(),{style:'currency',currency:'GBP'}).format(value)):'—';
 export function catalogue(s) {
-  const fb=isFB(s.profile.restaurants.find(r=>r.id===s.rid));
+  const venue=s.profile.restaurants.find(r=>r.id===s.rid),fb=isFB(venue),master=masterMode(venue);
   const tabs=fb?locationTabs(s.sections,s.products):[];
   const selected=fb&&!s.archived?selectedLocation(s.sections,s.products,s.locationFilter):'';
   const totals=stockTotals(s.products);
@@ -143,9 +144,9 @@ export function catalogue(s) {
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
-    + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(fb?'stockItems':'products')}</p>`
+    + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${master?masterCount(s.products):fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(master?'masterProducts':fb?'stockItems':'products')}</p>`
     + (fb&&totals.duplicates?`<p class="duplicate-warning" role="status">${totals.records} ${text('savedRecords')} · ${totals.duplicates} ${text('extraRecords')}. ${text('duplicateWarning')}</p>`:'')
-    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
+    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
     + (fb&&!totals.duplicates?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
     + `<div id="catalogue-results">${pagination}`
     + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')+pagination+'</div>'
@@ -155,7 +156,7 @@ export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
   return heading('settings', s.profile.admin && !isFB(current) ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin && !isFB(current) ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
     + `<p class="inventory-label">${text(isFB(current)?'fbStock':'equipmentStock')}</p>`
-    + (s.profile.admin&&isFB(current)?`<div class="actions">${btn('resetDrinks','resetDrinks','','quiet')}</div>`:'')
+    + (s.profile.admin&&isFB(current)&&!masterMode(current)?`<div class="actions">${btn('resetDrinks','resetDrinks','','quiet')}</div>`:'')
     + `<div class="cards"><section class="card panel"><h2>${text('department')}</h2><ul class="plain">${s.departments.map(d =>
       `<li>${esc(d.name)}${btn('edit','editDepartment',d.id,'quiet')}</li>`).join('')}</ul>
       ${btn('addDepartment','editDepartment','','primary')}</section>
@@ -194,7 +195,7 @@ export function dialogContent(s, kind, id) {
       <div class="split">${field('category',input('category',item.category,'required maxlength="80"'))}
       ${field('unit',input('unit',item.unit,'required maxlength="40"'))}
       ${field('location',input('location',item.location,'maxlength="100"'))}
-      ${field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section||s.locationFilter)}</select>`)}
+      ${item.masterId?`<input type="hidden" name="section" value="${esc(item.section)}"><p>${esc(item.location)} · ${text('masterEditHelp')}</p>`:field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section||s.locationFilter)}</select>`)}
       ${field('starting',input('baseline',s.productBaselines.get(id),'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>
       ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<div class="split">${field('supplier',input('supplier',item.supplier,'maxlength="120"'))}${field('costPrice',input('costPrice',item.costPrice,'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>`:''}
       ${item.photo ? `<div class="thumbnail">${photo(item)}</div><label><input type="checkbox" name="removePhoto"> ${text('removePhoto')}</label>` : ''}
@@ -207,6 +208,7 @@ export function dialogContent(s, kind, id) {
       + field('role',`<select name="role">${opts(['employee','manager'].map(id=>({id,name:t(id)})),person?.role)}</select>`)
       + `<div class="actions">${submit()}${id ? btn('remove','removeStaff',id) : ''}</div>`)];
   }
+  if (kind === 'import' && masterMode(s.profile.restaurants.find(r=>r.id===s.rid))) return ['import',form(kind,`<p>${text('masterImportHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx"><progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p>${submit('import')}`)];
   if (kind === 'import') return ['import', form(kind, `<p>${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbImportHelp':'importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
     ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
     ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<label><input type="checkbox" name="resume" checked> ${text('importResume')}</label>`:''}
