@@ -203,6 +203,8 @@ export function dialogContent(s, kind, id) {
   }
   if (kind === 'import') return ['import', form(kind, `<p>${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbImportHelp':'importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
     ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
+    ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<label><input type="checkbox" name="resume" checked> ${text('importResume')}</label>`:''}
+    <progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p><button type="button" data-import-stop hidden>${text('importStop')}</button>
     ${submit('import')}`)];
   if (kind === 'correct') return ['correct', form(kind,
     `<input name="product" type="hidden" value="${esc(id)}">`

@@ -549,22 +549,44 @@ async function handleForm(kind, values) {
     case 'import': {
       let rows;
       const fb=fbActive();
+      const progress=dialog.querySelector('[data-import-progress]');
+      const status=dialog.querySelector('[data-import-status]');
+      const resume=Boolean(values.resume);
+      let saved=0, skipped=0, total=0, finished=false;
+      const update=(message)=>{if(status)status.textContent=message;if(progress){progress.max=Math.max(total,1);progress.value=saved+skipped;}};
       try {
         const proposed=fb?[...state.sections,...drinkSections.filter(d=>!state.sections.some(s=>s.name.toLowerCase()===d.name.toLowerCase()))]:state.sections;
         rows=await parseInventory(values.sheet,proposed,state.products,values.defaultSection,fb);
       }
       catch { throw new Error('importInvalid'); }
       if (!confirm(`${t('importConfirm')} (${rows.length})`)) return;
+      total=rows.length;
+      const activeAccount=accountVersion, activeRestaurant=restaurantVersion;
+      let cancelled=false;
+      const stop=dialog.querySelector('[data-import-stop]');
+      const cancel=()=>{cancelled=true; if(stop)stop.disabled=true;update(t('importStopping'));};
+      if(stop){stop.hidden=false;stop.addEventListener('click',cancel);}
+      if(progress)progress.hidden=false;
+      update(t('importPreparing'));
       try {
         if(fb){
           const sections=await db.ensureDrinkSections(rid);
           const products=await db.listRestaurantConfirmed(rid,'products');
           rows=await parseInventory(values.sheet,sections,products,values.defaultSection,true);
+          if(resume){const ids=new Set(products.map(p=>p.id));rows=rows.filter(r=>!ids.has(r.id));skipped=total-rows.length;}
         }
-        await db.importProducts(rid,rows);
+        update(`${t('importProgress')} ${saved+skipped}/${total} · ${t('importSkipped')} ${skipped}`);
+        await db.importProducts(rid,rows,(done)=>{saved=done;update(`${t('importProgress')} ${saved+skipped}/${total} · ${t('importSkipped')} ${skipped}`);},()=>cancelled||activeAccount!==accountVersion||activeRestaurant!==restaurantVersion);
+        finished=true;
+        update(`${t('importFinished')} ${saved+skipped}/${total}`);
         if(fb&&state.rid===rid)state.locationFilter='';
       }
-      catch { await refreshConfiguration(); throw new Error('importPartial'); }
+      catch(error){
+        update(`${t('importPartial')} (${saved+skipped}/${total}) — ${error.code||error.message||'unknown'}`);
+        if(state.rid===rid)await refreshConfiguration().catch(()=>{});
+        return;
+      }finally{if(stop){stop.removeEventListener('click',cancel);stop.hidden=true;stop.disabled=false;}}
+      if(!finished)return;
       break;
     }
     case 'report': {

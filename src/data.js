@@ -197,8 +197,9 @@ export async function removeCamdenCatalogue(rid, entries) {
     await batch.commit();
   }
 }
-export async function importProducts(rid, rows) {
+export async function importProducts(rid, rows, progress=()=>{}, shouldStop=()=>false) {
   for(let i=0;i<rows.length;i+=20){
+    if(shouldStop())throw new Error('importCancelled');
     const batch=writeBatch(db);
     for(const row of rows.slice(i,i+20)){
       batch.set(ref(restaurant(rid,'products',row.id)),{...row.fields,...stamp()});
@@ -206,6 +207,7 @@ export async function importProducts(rid, rows) {
       audit(rid,batch,{kind:'catalogue',target:row.id});
     }
     await batch.commit();
+    progress(Math.min(i+20,rows.length),rows.length);
   }
 }
 
