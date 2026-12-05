@@ -262,3 +262,23 @@ test('session creation validates month, immutable plans and initial state', asyn
     status:'open',required:['bar'],approvalCount:0,lastApproved:'',...stamp('manager'),
   }));
 });
+
+test('227-product stock section is permitted; price and baseline snapshot stays manager-only',async()=>{
+  const db=manager(), sid='2027-01', root=restaurant+'/sessions/'+sid;
+  const ids=Array.from({length:227},(_,i)=>'drink-'+i);
+  const event=doc(collection(db,restaurant,'audit'));
+  const batch=writeBatch(db);
+  batch.set(event,{kind:'session',session:sid,status:'open',actor:'manager',at:serverTimestamp()});
+  batch.set(doc(db,root),{status:'open',required:['bar-1'],approvalCount:0,lastApproved:'',event:event.id,...stamp('manager')});
+  batch.set(doc(db,root,'sections','bar-1'),{name:'Bar 1',department:'Beverage',items:ids.map(id=>({id,name:id,unit:'stock unit'})),productIds:ids,status:'notStarted',assignee:'',round:'r',reason:'',event:'',...stamp('manager')});
+  batch.set(doc(db,root,'baselines','bar-1'),{quantities:Object.fromEntries(ids.map(id=>[id,0])),prices:Object.fromEntries(ids.map(id=>[id,12.5])),suppliers:Object.fromEntries(ids.map(id=>[id,'Test supplier']))});
+  await assertSucceeds(batch.commit());
+  const privatePath=root+'/baselines/bar-1';
+  await assertFails(getDoc(doc(user('employee'),privatePath)));
+  const snapshot=(await assertSucceeds(getDoc(doc(db,privatePath)))).data();
+  assert.equal(Object.keys(snapshot.prices).length,227);
+  const available=(await assertSucceeds(getDoc(doc(user('employee'),root,'sections','bar-1')))).data();
+  assert.equal(available.items.length,227);
+  assert.equal('prices' in available,false);
+  assert.equal('costPrice' in available.items[0],false);
+});

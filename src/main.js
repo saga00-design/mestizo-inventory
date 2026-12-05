@@ -107,7 +107,7 @@ async function refreshConfiguration() {
     if(version!==restaurantVersion||request!==configVersion)return;
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
       staff,products,productBaselines:new Map(baselines.map(item=>[item.id,item.quantity])),configVerified:true});
-    if(fbActive()&&!state.locationFilter)state.locationFilter=sections.find(s=>s.name==='Bar 1'&&!s.archived)?.id||'all';
+    if(fbActive()&&(!state.locationFilter||(state.locationFilter!=='all'&&!sections.some(s=>s.id===state.locationFilter&&!s.archived))))state.locationFilter=sections.find(s=>s.name==='Bar 1'&&!s.archived)?.id||'all';
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');

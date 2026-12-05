@@ -10,6 +10,9 @@ export async function parseInventory(file, sections, products, defaultSection = 
       complete: ({ data, errors }) => errors.length ? reject(new Error('importInvalid')) : resolve(data),
       error: reject,
     }));
+  return parseInventoryRows(range,sections,products,defaultSection,fb);
+}
+export function parseInventoryRows(range,sections,products,defaultSection='',fb=false){
   const [header = [], ...rows] = range;
   const columns = header.map(value => clean(value).replace(/^\uFEFF/,'').toLowerCase());
   if (!['name','category','unit'].every(name => columns.includes(name)) || !rows.length) throw new Error('importInvalid');
