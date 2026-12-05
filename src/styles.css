@@ -124,3 +124,9 @@ dialog video { width: 100%; min-height: 120px; background: var(--ink); border-ra
   .inline { grid-template-columns: 1fr; }
   .utility { width: 100%; }
 }
+
+/* Inventory switch is separate from the section navigation. */
+.workspace nav.inventory-tabs { flex-basis:100%; border-top:1px solid var(--line); padding-top:.55rem; }
+.workspace nav.inventory-tabs button { border-color:var(--line); }
+.workspace nav.inventory-tabs button[aria-current] { background:var(--wine); color:var(--white); border-color:var(--wine); }
+.inventory-label { color:var(--wine); font-weight:600; margin:.1rem 0 .65rem; }

@@ -1,5 +1,6 @@
 import { t, language } from './i18n.js';
 import { catalogueGroups } from './catalogue-display.js';
+import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -30,12 +31,17 @@ const monthName = month => new Intl.DateTimeFormat(language(), { month: 'long', 
 const status = () => `<span class="connection ${navigator.onLine ? 'online' : 'offline'}">${text(navigator.onLine ? 'online' : 'offline')}</span>`;
 
 export function shell(s, content) {
+  const rows=s.profile?.restaurants||[], current=rows.find(r=>r.id===s.rid), parent=venueId(current);
+  const canSelect=type=>Boolean(inventoryFor(rows,parent,type)||(type==='fb'&&s.profile?.admin&&current&&!isFB(current)));
+  const inventoryTabs=s.rid?`<nav class="inventory-tabs" aria-label="${text('inventoryType')}">${['equipment','fb'].filter(canSelect).map(type=>
+    `<button type="button" data-action="switchInventory" data-value="${type}" ${(isFB(current)?'fb':'equipment')===type?'aria-current="page"':''}>${text(type==='fb'?'fbStock':'equipmentStock')}</button>`).join('')}</nav>`:'';
   return `<header class="masthead"><div class="mast-inner">
     <div class="brand"><img src="/icon-192.webp" alt=""><span>${text('brand')}</span></div>
     <div class="utility">${status()}${languageSelect()}${s.user ? btn('signOut', 'signOut', '', 'quiet') : ''}</div>
     </div></header>${s.user && s.profile ? `<div class="workspace">
-    ${s.profile.restaurants.length ? `<select id="restaurant" aria-label="${text('restaurant')}">${opts(s.profile.restaurants, s.rid)}</select>` : ''}
+    ${s.profile.restaurants.length ? `<select id="restaurant" aria-label="${text('restaurant')}">${opts(venueChoices(rows), parent)}</select>` : ''}
     ${s.profile.admin ? (!s.profile.restaurants.length ? btn('camdenImport', 'camdenImport', '', 'primary') : '') + btn('newRestaurant', 'newRestaurant', '', 'quiet') : ''}
+    ${inventoryTabs}
     ${s.rid ? `<nav aria-label="${text('dashboard')}">${(s.manage ? ['dashboard','catalogue','reports','settings'] : ['dashboard']).map(key =>
       `<button type="button" data-action="tab" data-value="${key}" ${s.tab === key ? 'aria-current="page"' : ''}>${text(key)}</button>`).join('')}</nav>` : ''}
     </div>` : ''}<main id="main">${content}</main>`;
@@ -53,7 +59,7 @@ export function dashboard(s) {
     s.months.map(month => ({ ...month, name: monthName(month.id) })), s.month,
   )}</select>` : '';
   const newMonth = s.manage && s.products.some(p=>!p.archived) ? form('session', `<div class="inline">${field('month', input('month', s.defaultMonth, 'type="month" required'))}${submit('createMonth')}</div>`) : '';
-  if (!monthly) return heading('dashboard') + (s.manage && !s.products.some(p=>!p.archived) ? `<p>${text('catalogueFirst')}</p>${s.profile.admin ? btn('camdenImport','camdenImport','','primary') : ''}${btn('catalogue','tab','catalogue')}` : newMonth) + empty('noSessions');
+  if (!monthly) return heading('dashboard') + (s.manage && !s.products.some(p=>!p.archived) ? `<p>${text('catalogueFirst')}</p>${s.profile.admin && !isFB(s.profile.restaurants.find(r=>r.id===s.rid)) ? btn('camdenImport','camdenImport','','primary') : ''}${btn('catalogue','tab','catalogue')}` : newMonth) + empty('noSessions');
   if (s.part) return countView(s, monthly);
   const progress = Math.round(monthly.approvalCount * 100 / monthly.required.length);
   return heading('dashboard', monthPicker) + `<section class="card summary"><div><span>${monthName(monthly.id)}</span>
@@ -126,6 +132,7 @@ export function catalogue(s) {
     ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
+    + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${s.products.filter(p=>!p.archived).length} ${text('product')}</p>`
     + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
     + sections.map(section=>{const items=section.items;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
@@ -133,7 +140,8 @@ export function catalogue(s) {
 }
 export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
-  return heading('settings', s.profile.admin ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
+  return heading('settings', s.profile.admin && !isFB(current) ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin && !isFB(current) ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
+    + `<p class="inventory-label">${text(isFB(current)?'fbStock':'equipmentStock')}</p>`
     + `<div class="cards"><section class="card panel"><h2>${text('department')}</h2><ul class="plain">${s.departments.map(d =>
       `<li>${esc(d.name)}${btn('edit','editDepartment',d.id,'quiet')}</li>`).join('')}</ul>
       ${btn('addDepartment','editDepartment','','primary')}</section>
@@ -148,7 +156,7 @@ export function settings(s) {
 export function reports(s) {
   const report = s.report;
   const choice = opts(s.months.map(month => ({ ...month, name: monthName(month.id) })), s.reportMonth || s.month);
-  return heading('reports') + `<div class="actions">${btn('backup','backup')}${btn('activity','activity')}</div>
+  return heading('reports') + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p><div class="actions">${btn('backup','backup')}${btn('activity','activity')}</div>
     ${s.months.length ? form('report', `<div class="inline">${field('month', `<select name="month">${choice}</select>`)}${submit('load')}</div>`) : empty('noSessions')}
     ${report ? `<div class="heading"><h2>${monthName(report.month)}</h2><div class="actions">${btn('exportCsv','exportCsv')}${btn('exportExcel','exportReportExcel','','primary')}</div></div>
     ${report.prior ? `<p>${text('previous')} · ${monthName(report.prior)}</p>` : `<p>${text('baseline')}</p>`}

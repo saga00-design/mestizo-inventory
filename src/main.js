@@ -8,6 +8,7 @@ import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
+import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -379,6 +380,27 @@ async function handleAction(action, value) {
       break;
     case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
     case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'switchInventory': {
+      if(writes.size){notify('saving');break;}
+      const current=state.profile.restaurants.find(row=>row.id===state.rid);
+      const parent=venueId(current);
+      const target=inventoryFor(state.profile.restaurants,parent,value);
+      if(target){if(target.id!==state.rid)openRestaurant(target.id);break;}
+      if(value!=='fb'||!state.profile.admin)throw new Error('inventoryAccess');
+      online();
+      const equipment=inventoryFor(state.profile.restaurants,parent,'equipment');
+      if(!equipment)throw new Error('inventoryAccess');
+      if(!confirm(t('createFBConfirm')))break;
+      const account=accountVersion, user=state.user, version=restaurantVersion;
+      const id=await db.createFBWorkspace(equipment.id);
+      if(account!==accountVersion||version!==restaurantVersion)return;
+      const profile=await db.loadProfile(user);
+      if(account!==accountVersion||version!==restaurantVersion)return;
+      state.profile=profile;
+      openRestaurant(id);
+      notify('saved');
+      break;
+    }
     case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
     case 'section': selectPart(state.parts.find(part => part.id === value)); break;
     case 'back': clearPart(); render(); break;
@@ -447,9 +469,10 @@ async function handleForm(kind, values) {
             .map(item => [item.id, state.productBaselines.get(item.id)])),
         };
       });
-      if (!plans.some(part=>part.items.length)) throw new Error('catalogueFirst');
+      const populated=plans.filter(part=>part.items.length);
+      if (!populated.length) throw new Error('catalogueFirst');
       if (plans.some(part => JSON.stringify(part).length > 850_000) || JSON.stringify(plans).length > 8_000_000) throw new Error('planSize');
-      await db.createSession(rid,values.month,plans);
+      await db.createSession(rid,values.month,populated);
       if (rid === state.rid) openMonth(values.month);
       break;
     }
@@ -459,6 +482,7 @@ async function handleForm(kind, values) {
     case 'newRestaurant':
     case 'editRestaurant': {
       const id = values.id || db.newId();
+      if(isFB(state.profile.restaurants.find(r=>r.id===id)))throw new Error('permission');
       await db.saveRestaurant(id,required(values.name));
       state.profile = await db.loadProfile(state.user);
       openRestaurant(id);
@@ -478,10 +502,10 @@ async function handleForm(kind, values) {
       break;
     }
     case 'camdenImport': {
-      if (!state.profile?.admin) throw new Error('permission');
+      if (!state.profile?.admin || isFB(state.profile.restaurants.find(r=>r.id===state.rid))) throw new Error('permission');
       let pack;
       try { pack = await readCamden(values.sheet); } catch { throw new Error('importInvalid'); }
-      const existing = state.profile.restaurants.find(r => r.name.trim().toLowerCase() === 'mestizo camden');
+      const existing = state.profile.restaurants.find(r => !isFB(r) && r.name.trim().toLowerCase() === 'mestizo camden');
       const target = existing?.id || 'mestizo-camden';
       if (existing && (await db.listRestaurant(target,'sessions')).some(s=>s.status==='open')) throw new Error('camdenOpenSession');
       if (!confirm(`${t('camdenReplaceConfirm')} (${pack.rows.length})`)) return;
@@ -589,7 +613,13 @@ document.addEventListener('change', async event => {
         render();
         if (state.user) db.saveLanguage(language()).catch(showError);
         return;
-      case 'restaurant': openRestaurant(field.value); return;
+      case 'restaurant': {
+        if(writes.size){notify('saving');render();return;}
+        const current=state.profile.restaurants.find(row=>row.id===state.rid);
+        const next=venueWorkspace(state.profile.restaurants,field.value,isFB(current)?'fb':'equipment');
+        if(next)openRestaurant(next.id);
+        return;
+      }
       case 'month': openMonth(field.value); return;
       case 'category': state.category = field.value; render(); return;
     }

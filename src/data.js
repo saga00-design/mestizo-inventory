@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -114,6 +115,28 @@ export function saveRestaurant(rid, name) {
   batch.set(ref(restaurant(rid)), { name, ...stamp() });
   audit(rid, batch, { kind: 'configuration', entity: 'restaurant', target: rid });
   return batch.commit();
+}
+// Only an administrator can create a separate F&B workspace under existing rules.
+ // Existing equipment data is never copied, moved, or overwritten.
+export async function createFBWorkspace(parent){
+  const rid=fbId(parent);
+  await runTransaction(db,async tx=>{
+    const base=await tx.get(ref(restaurant(parent)));
+    const existing=await tx.get(ref(restaurant(rid)));
+    if(!base.exists()||isFB(base.data()))throw new Error('inventoryAccess');
+    if(existing.exists()){
+      if(!isFB(existing.data())||existing.data().parentRestaurant!==parent)throw new Error('inventoryConflict');
+      return;
+    }
+    const name=base.data().name;
+    tx.set(ref(restaurant(rid)),{name:name+' — F&B Stock',venueName:name,inventoryType:'fb',parentRestaurant:parent,...stamp()});
+    for(const part of starterSections()){
+      tx.set(ref(restaurant(rid,'departments',part.department)),{name:part.name,archived:false,...stamp()});
+      tx.set(ref(restaurant(rid,'sections',part.id)),{name:part.name,department:part.department,archived:false,...stamp()});
+    }
+    audit(rid,tx,{kind:'configuration',entity:'restaurant',target:rid,operation:'createFB'});
+  });
+  return rid;
 }
 export function saveStaff(rid, uid, name, role) {
   const batch = writeBatch(db);
