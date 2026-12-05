@@ -141,7 +141,7 @@ export function catalogue(s) {
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${s.products.filter(p=>!p.archived).length} ${text('product')}</p>`
-    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
+    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
     + (fb?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
     + sections.map(section=>{const items=section.items;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
     + (products.length?'':empty('noProducts'));

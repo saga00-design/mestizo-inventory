@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
+import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -197,20 +198,62 @@ export async function removeCamdenCatalogue(rid, entries) {
     await batch.commit();
   }
 }
-export async function importProducts(rid, rows, progress=()=>{}, shouldStop=()=>false) {
+export async function importProducts(rid, rows, progress=()=>{}, shouldStop=()=>false, onlyMissing=false) {
   for(let i=0;i<rows.length;i+=20){
     if(shouldStop())throw new Error('importCancelled');
-    const batch=writeBatch(db);
-    for(const row of rows.slice(i,i+20)){
+    const slice=rows.slice(i,i+20);
+    const write=(batch,row)=>{
       batch.set(ref(restaurant(rid,'products',row.id)),{...row.fields,...stamp()});
       if(row.baseline!==undefined)batch.set(ref(restaurant(rid,'baselines',row.id)),{quantity:row.baseline,...stamp()});
       audit(rid,batch,{kind:'catalogue',target:row.id});
+    };
+    if(onlyMissing){
+      await runTransaction(db,async tx=>{
+        const existing=await Promise.all(slice.map(row=>tx.get(ref(restaurant(rid,'products',row.id)))));
+        slice.forEach((row,index)=>{if(!existing[index].exists())write(tx,row);});
+      });
+    }else{
+      const batch=writeBatch(db);for(const row of slice)write(batch,row);await batch.commit();
     }
-    await batch.commit();
     progress(Math.min(i+20,rows.length),rows.length);
   }
 }
 
+// Read-only preview, and transactionally recheck each pair before reversible archival.
+export async function previewDuplicateStock(rid){
+ const venue=await getDocFromServer(ref(restaurant(rid)));
+ if(!isFB(venue.data()))throw new Error('inventoryAccess');
+ const [products,baselines,sessions]=await Promise.all(['products','baselines','sessions'].map(name=>listRestaurantConfirmed(rid,name)));
+ if(sessions.some(s=>s.status==='open'))throw new Error('duplicateOpenSession');
+ return duplicatePlan(products,new Map(baselines.map(b=>[b.id,b.quantity])));
+}
+export async function archiveDuplicateStock(rid,plan,onProgress=()=>{},shouldStop=()=>false){
+ let archived=0,changed=0;
+ for(let i=0;i<plan.length;i+=8){
+   if(shouldStop())throw new Error('importCancelled');
+   const slice=plan.slice(i,i+8);
+   const outcome=await runTransaction(db,async tx=>{
+     const venue=await tx.get(ref(restaurant(rid)));
+     if(!isFB(venue.data()))throw new Error('inventoryAccess');
+     const reads=await Promise.all(slice.map(async pair=>({
+       pair,docs:await Promise.all([pair.keep,pair.remove].flatMap(id=>[
+         tx.get(ref(restaurant(rid,'products',id))),tx.get(ref(restaurant(rid,'baselines',id)))
+       ]))
+     })));
+     let ok=0,skip=0;
+     for(const {pair,docs} of reads){
+       const [a,aq,b,bq]=docs;
+       if(!a.exists()||!b.exists()||a.data().archived||b.data().archived||
+         fingerprint(a.data(),aq.data()?.quantity)!==pair.signature||fingerprint(b.data(),bq.data()?.quantity)!==pair.signature){skip++;continue;}
+       tx.update(b.ref,{archived:true,duplicateOf:pair.keep,...stamp()});
+       audit(rid,tx,{kind:'catalogue',target:pair.remove,operation:'archiveDuplicate',kept:pair.keep});ok++;
+     }
+     return {ok,skip};
+   });
+   archived+=outcome.ok;changed+=outcome.skip;onProgress(archived,changed,Math.min(i+8,plan.length),plan.length);
+ }
+ return {archived,changed};
+}
 export async function createSession(rid, month, plans) {
   if (plans.length < 1 || plans.length > 100 || plans.some(plan => plan.items.length > 300)) {
     throw new Error('sessionLimit');

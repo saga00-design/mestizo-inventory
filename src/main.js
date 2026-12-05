@@ -387,6 +387,31 @@ async function handleAction(action, value) {
       break;
     case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
     case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'checkDuplicates': {
+      if(!state.manage||!fbActive())throw new Error('permission');
+      online();
+      const rid=state.rid,version=restaurantVersion,account=accountVersion;
+      const plan=await db.previewDuplicateStock(rid);
+      if(version!==restaurantVersion||account!==accountVersion)return;
+      const names=plan.conflicts.slice(0,20).map(row=>view.esc(row.name)).join('<br>');
+      dialog.innerHTML=`<div class="heading"><h2>${view.text('checkDuplicates')}</h2>${view.btn('close','close','','quiet')}</div><p>${view.text('duplicateFound')}: <strong>${plan.matches.length}</strong></p><p>${view.text('duplicateConflicts')}: ${plan.conflicts.length}</p>${names?`<p>${names}</p>`:''}<p>${view.text('duplicateSafety')}</p><progress data-clean-progress max="${Math.max(1,plan.matches.length)}" value="0"></progress><p data-clean-status role="status"></p>${plan.matches.length?'<button type="button" data-clean-confirm class="primary">'+view.text('archiveDuplicates')+'</button>':''}`;
+      dialog.showModal();
+      const button=dialog.querySelector('[data-clean-confirm]');
+      if(button)button.addEventListener('click',async()=>{
+        if(button.disabled)return;button.disabled=true;
+        const status=dialog.querySelector('[data-clean-status]'),progress=dialog.querySelector('[data-clean-progress]');
+        try{
+          // Rebuild preview to avoid acting on stale data.
+          const fresh=await db.previewDuplicateStock(rid);
+          const approved=new Set(plan.matches.map(p=>JSON.stringify(p)));
+          const eligible=fresh.matches.filter(p=>approved.has(JSON.stringify(p)));
+          const result=await db.archiveDuplicateStock(rid,eligible,(archived,changed,done,total)=>{progress.max=Math.max(total,1);progress.value=done;status.textContent=`${archived}/${total} ${t('duplicatesArchived')} · ${changed} ${t('duplicateConflicts')}`;},()=>version!==restaurantVersion||account!==accountVersion||!dialog.open);
+          status.textContent=`${result.archived} ${t('duplicatesArchived')} · ${result.changed+plan.matches.length-eligible.length} ${t('duplicateConflicts')}`;
+          if(version===restaurantVersion)await refreshConfiguration();
+        }catch(error){status.textContent=t('importPartial')+' '+(error.code||error.message||'');if(version===restaurantVersion)await refreshConfiguration().catch(()=>{});}
+      });
+      break;
+    }
     case 'locationFilter': state.locationFilter=value;clearFilters();render();break;
     case 'switchInventory': {
       if(writes.size){notify('saving');break;}
@@ -576,7 +601,7 @@ async function handleForm(kind, values) {
           if(resume){const ids=new Set(products.map(p=>p.id));rows=rows.filter(r=>!ids.has(r.id));skipped=total-rows.length;}
         }
         update(`${t('importProgress')} ${saved+skipped}/${total} · ${t('importSkipped')} ${skipped}`);
-        await db.importProducts(rid,rows,(done)=>{saved=done;update(`${t('importProgress')} ${saved+skipped}/${total} · ${t('importSkipped')} ${skipped}`);},()=>cancelled||activeAccount!==accountVersion||activeRestaurant!==restaurantVersion);
+        await db.importProducts(rid,rows,(done)=>{saved=done;update(`${t('importProgress')} ${saved+skipped}/${total} · ${t('importSkipped')} ${skipped}`);},()=>cancelled||activeAccount!==accountVersion||activeRestaurant!==restaurantVersion,fb&&resume);
         finished=true;
         update(`${t('importFinished')} ${saved+skipped}/${total}`);
         if(fb&&state.rid===rid)state.locationFilter='';

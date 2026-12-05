@@ -129,3 +129,7 @@ Kitchenware & Glassware retains the original restaurant record and all existing 
 ### F&B drinks import
 
 Use F&B Stock → Catalogue → Import CSV or Excel with the combined drinks CSV. The three drink sections are created if absent; existing records remain. Suppliers, cost prices, notes and source totals are retained; costs are private manager data and frozen in private monthly snapshots. Counts accept up to 300 products per section, subject to document size guards. Location exports remain combined, with one Excel worksheet per section. Blank quantities remain uncounted and zero costs are retained as supplied. Deploy Firestore rules as well as Hosting for the raised limit. Never import drinks into equipment.
+
+### Duplicate drink records
+
+F&B Catalogue → Check duplicates previews exact same-location copies and conflicts. Only identical records and baseline quantities are eligible; archive is reversible and history is retained. Finish open F&B counts first. Conflicting prices, quantities or edits are not automatically merged. New F&B CSV IDs are deterministic per section and product identity; resume uses transactions to skip concurrently created IDs. Existing equipment data is unchanged.

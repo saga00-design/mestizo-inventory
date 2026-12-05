@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import { fbFields } from './fb-stock.js';
+import { stockIdentity, stableStockId } from './duplicate-stock.js';
 
 const clean = value => String(value ?? '').trim();
 export async function parseInventory(file, sections, products, defaultSection = '', fb = false) {
@@ -30,12 +31,14 @@ export function parseInventoryRows(range,sections,products,defaultSection='',fb=
       || !entry.unit || entry.unit.length > 40 || (entry.location || '').length > 100
       || (entry.barcode || '').length > 100
       || (baseline !== undefined && (!Number.isFinite(baseline) || baseline < 0 || baseline > 1000000))) throw new Error('importInvalid');
-    const key = identity(section, entry.barcode, entry.name);
+    const identify=fb?stockIdentity:identity;
+    const key = identify(section, entry.barcode, entry.name);
     if (seen.has(key)) throw new Error('importInvalid');
     seen.add(key);
-    const existing = products.find(item => identity(item.section, item.barcode, item.name) === key);
+    const candidates=products.filter(item=>identify(item.section,item.barcode,item.name)===key);
+    const existing=candidates.find(item=>!item.archived)||candidates[0];
     result.push({
-      id: existing?.id || crypto.randomUUID(),
+      id: existing?.id || (fb?stableStockId(key):crypto.randomUUID()),
       baseline,
       fields: {
         name: entry.name, category: entry.category, unit: entry.unit, section,
