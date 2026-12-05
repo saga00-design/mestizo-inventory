@@ -1,3 +1,4 @@
+import { stockIdentity } from './duplicate-stock.js';
 export const drinkSections=[{id:'bar-1',name:'Bar 1',department:'beverage'},{id:'bar-2',name:'Bar 2',department:'beverage'},{id:'bodega-esquina',name:'Bodega Esquina',department:'beverage'}];
 export function stockNumber(value,max=1000000){
  const raw=String(value??'').trim(); if(!raw)return undefined;
@@ -16,4 +17,19 @@ export function fbFields(entry,old={}){
 export function locationTabs(sections,products){
  const rank=s=>{const i=drinkSections.findIndex(d=>d.name.toLowerCase()===s.name.toLowerCase());return i<0?99:i;};
  return [...sections].sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name)).filter(s=>rank(s)<99||products.some(p=>p.section===s.id));
+}
+
+export function stockTotals(products){
+ const active=products.filter(p=>!p.archived);
+ const unique=new Set(active.map(p=>p.section&&p.name?stockIdentity(p.section,p.barcode,p.name):JSON.stringify(['unassigned',p.id]))).size;
+ return {records:active.length,unique,duplicates:active.length-unique};
+}
+export function selectedLocation(sections,products,requested){
+ const tabs=locationTabs(sections,products);
+ return tabs.find(p=>p.id===requested)?.id||tabs[0]?.id||'';
+}
+export function stockPage(items,page=0,size=30){
+ const pages=Math.max(1,Math.ceil(items.length/size));
+ const index=Math.min(pages-1,Math.max(0,Math.floor(Number(page)||0)));
+ return {items:items.slice(index*size,(index+1)*size),index,pages,start:items.length?index*size+1:0,end:Math.min((index+1)*size,items.length)};
 }

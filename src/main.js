@@ -9,7 +9,7 @@ import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
-import { drinkSections, valueOf, fbFields } from './fb-stock.js';
+import { drinkSections, valueOf, fbFields, selectedLocation } from './fb-stock.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -28,7 +28,7 @@ const state = {
   months: [], parts: [], products: [], departments: [], sections: [], staff: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
   report: null, reportMonth: '', search: '', category: '', archived: false,
-  configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'',
+  configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
 let restaurantVersion = 0, accountVersion = 0, configVersion = 0;
@@ -73,7 +73,7 @@ function showError(error) {
       : error?.message;
   notify(key && t(key) !== key ? key : 'error');
 }
-function clearFilters() { Object.assign(state, { search: '', category: '' }); }
+function clearFilters() { Object.assign(state, { search: '', category: '', cataloguePage:0 }); }
 function clearPart() {
   stopPart?.();
   stopPart = null;
@@ -90,7 +90,7 @@ function clearRestaurant() {
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
     departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '',
-    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'',
+    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
 function fbActive(){return isFB(state.profile?.restaurants.find(r=>r.id===state.rid));}
@@ -107,7 +107,7 @@ async function refreshConfiguration() {
     if(version!==restaurantVersion||request!==configVersion)return;
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
       staff,products,productBaselines:new Map(baselines.map(item=>[item.id,item.quantity])),configVerified:true});
-    if(fbActive()&&(!state.locationFilter||(state.locationFilter!=='all'&&!sections.some(s=>s.id===state.locationFilter&&!s.archived))))state.locationFilter=sections.find(s=>s.name==='Bar 1'&&!s.archived)?.id||'all';
+    if(fbActive())state.locationFilter=selectedLocation(state.sections,products,state.locationFilter);
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -412,7 +412,8 @@ async function handleAction(action, value) {
       });
       break;
     }
-    case 'locationFilter': state.locationFilter=value;clearFilters();render();break;
+    case 'locationFilter': state.locationFilter=selectedLocation(state.sections,state.products,value);clearFilters();render();break;
+    case 'cataloguePage': state.cataloguePage=Math.max(0,Number(value)||0);render();document.getElementById('catalogue-results')?.scrollIntoView({block:'start'});break;
     case 'switchInventory': {
       if(writes.size){notify('saving');break;}
       const current=state.profile.restaurants.find(row=>row.id===state.rid);
@@ -663,6 +664,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('input', event => {
   if (event.target.id !== 'search') return;
   state.search = event.target.value;
+  state.cataloguePage=0;
   render();
 });
 document.addEventListener('change', async event => {
@@ -690,7 +692,7 @@ document.addEventListener('change', async event => {
         return;
       }
       case 'month': openMonth(field.value); return;
-      case 'category': state.category = field.value; render(); return;
+      case 'category': state.category = field.value; state.cataloguePage=0; render(); return;
     }
     if (field.name === 'label' && field.files?.[0]) {
       notify('loading');

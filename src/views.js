@@ -1,7 +1,7 @@
 import { t, language } from './i18n.js';
 import { catalogueGroups } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
-import { locationTabs, valueOf } from './fb-stock.js';
+import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage } from './fb-stock.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -127,11 +127,14 @@ const money=value=>typeof value==='number'?esc(new Intl.NumberFormat(language(),
 export function catalogue(s) {
   const fb=isFB(s.profile.restaurants.find(r=>r.id===s.rid));
   const tabs=fb?locationTabs(s.sections,s.products):[];
-  const selected=fb&&!s.archived&&s.locationFilter&&s.locationFilter!=='all'?s.locationFilter:'';
-  const locationNav=fb&&!s.archived?`<nav class="location-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}>${esc(part.name)} · ${s.products.filter(p=>p.section===part.id&&!p.archived).length}</button>`).join('')}<button type="button" data-action="locationFilter" data-value="all" ${!selected?'aria-current="page"':''}>${text('all')}</button></nav>`:'';
+  const selected=fb&&!s.archived?selectedLocation(s.sections,s.products,s.locationFilter):'';
+  const totals=stockTotals(s.products);
+  const locationNav=fb&&!s.archived?`<nav class="location-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}>${esc(part.name)} · ${stockTotals(s.products.filter(p=>p.section===part.id)).unique}</button>`).join('')}</nav>`:'';
   const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected));
   const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
-  const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,products,s.archived);
+  const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
+  const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,page?page.items:products,s.archived);
+  const pagination=page&&page.pages>1?`<div class="actions stock-pagination"><button type="button" data-action="cataloguePage" data-value="${page.index-1}" ${page.index===0?'disabled':''}>${text('pagePrevious')}</button><span>${page.start}–${page.end} / ${products.length} · ${text('page')} ${page.index+1}/${page.pages}</span><button type="button" data-action="cataloguePage" data-value="${page.index+1}" ${page.index+1>=page.pages?'disabled':''}>${text('pageNext')}</button></div>`:'';
   const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
     <p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>
     ${fb?`<p>${text('supplier')}: ${esc(item.supplier||'—')}</p><p>${text('costPrice')}: ${money(item.costPrice)} · ${text('stockValue')}: ${money(valueOf(s.productBaselines.get(item.id),item.costPrice))}</p>`:''}
@@ -140,10 +143,12 @@ export function catalogue(s) {
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
-    + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${s.products.filter(p=>!p.archived).length} ${text('product')}</p>`
+    + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(fb?'stockItems':'products')}</p>`
+    + (fb&&totals.duplicates?`<p class="duplicate-warning" role="status">${totals.records} ${text('savedRecords')} · ${totals.duplicates} ${text('extraRecords')}. ${text('duplicateWarning')}</p>`:'')
     + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
-    + (fb?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
-    + sections.map(section=>{const items=section.items;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
+    + (fb&&!totals.duplicates?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
+    + `<div id="catalogue-results">${pagination}`
+    + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')+pagination+'</div>'
     + (products.length?'':empty('noProducts'));
 }
 export function settings(s) {

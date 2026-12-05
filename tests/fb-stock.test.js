@@ -20,3 +20,15 @@ test('681 CSV rows remain distinct by location; supplier and costs retained',()=
  assert.equal(rows[2].fields.supplier,'LWC');assert.equal(rows[2].fields.costPrice,12.5);assert.equal(rows[2].fields.sourceTotalCost,18.75);
  assert.equal(rows.filter(r=>r.fields.section==='bar-2').length,227);
 });
+
+import {stockTotals,selectedLocation,stockPage} from '../src/fb-stock.js';
+test('actual item counts, location selection, and pagination',()=>{
+ const rows=drinkSections.flatMap(s=>Array.from({length:227},(_,i)=>({id:s.id+i,section:s.id,name:'Drink '+i})));
+ const doubled=[...rows,...rows.map(r=>({...r,id:r.id+'copy'}))];
+ assert.deepEqual(stockTotals(doubled),{records:1362,unique:681,duplicates:681});
+ assert.deepEqual(stockTotals(rows),{records:681,unique:681,duplicates:0});
+ assert.equal(selectedLocation(drinkSections,rows,'all'),'bar-1');
+ assert.equal(selectedLocation(drinkSections,rows,'bar-2'),'bar-2');
+ const bar=rows.filter(r=>r.section==='bar-1');
+ assert.equal(stockPage(bar,0).items.length,30);assert.equal(stockPage(bar,7).items.length,17);assert.equal(stockPage(bar,9).pages,8);
+});

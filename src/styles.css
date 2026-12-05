@@ -132,3 +132,5 @@ dialog video { width: 100%; min-height: 120px; background: var(--ink); border-ra
 .inventory-label { color:var(--wine); font-weight:600; margin:.1rem 0 .65rem; }
 
 .location-tabs{display:flex;gap:.45rem;flex-wrap:wrap;margin:.7rem 0}.location-tabs button[aria-current]{background:var(--wine);color:var(--white);border-color:var(--wine)}
+
+.stock-pagination{justify-content:space-between}.stock-pagination span{font-size:.85rem}.duplicate-warning{font-size:.9rem;color:var(--wine);border-left:3px solid var(--wine);padding-left:.7rem}.location-tabs button{flex:1;min-width:110px}#catalogue-results{scroll-margin-top:1rem}
