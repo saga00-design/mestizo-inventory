@@ -113,3 +113,7 @@ Administrators and managers can download the entire active catalogue (both depar
 ### Catalogue persistence and refresh
 
 The saved catalogue is read from the server when online. Managers land in Catalogue on new devices; the last restaurant and screen are remembered locally per user, not the inventory itself. A failed read shows a persistent error with the affected collection and a retry action. A missing section no longer hides the products that refer to it. Refresh inventory is read-only. No re-import or deletion is necessary to recover a display problem.
+
+### Excel export with embedded photos
+
+Export Excel downloads a self-contained .xlsx workbook with one sheet per inventory section, photo thumbnails beside each item, counts and all catalogue fields. Images use the original saved JPEG bytes; products without a saved photo are marked No photo. The workbook can be opened offline. CSV remains available for plain data; the ZIP button has been removed. No new Firebase service or dependency is required.

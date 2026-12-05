@@ -129,6 +129,7 @@ const strings = {
   role: ['Role', 'Rol', 'भूमिका'],
   remove: ['Remove access', 'Quitar acceso', 'पहुँच हटाउनुहोस्'],
   exportCsv: ['Export CSV', 'Exportar CSV', 'CSV निर्यात'],
+  exportExcel: ['Export Excel','Exportar Excel','Excel निर्यात'],
   exportPhotos: ['Export CSV + photos (ZIP)', 'Exportar CSV + fotos (ZIP)', 'CSV र फोटो निर्यात (ZIP)'],
   backup: ['Download backup', 'Descargar copia', 'ब्याकअप डाउनलोड'],
   activity: ['Activity log', 'Registro de actividad', 'गतिविधि अभिलेख'],

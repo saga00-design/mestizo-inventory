@@ -6,6 +6,7 @@ import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
 import { parseInventory, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
+import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
 
 const app = document.querySelector('#app');
@@ -322,6 +323,10 @@ async function showActivity() {
   dialog.showModal();
 }
 function downloadInventory(records, filename, withPhotos) {
+  if(withPhotos==='excel'){
+    download(filename+'.xlsx',makeWorkbook(records),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    return;
+  }
   const {rows,files}=exportRows(records,withPhotos);
   const content='\uFEFF'+csv(rows);
   if(withPhotos){
@@ -408,6 +413,8 @@ async function handleAction(action, value) {
     case 'exportReportPhotos': exportCsv(true); break;
     case 'exportCatalogueCsv': await exportCatalogue(); break;
     case 'exportCataloguePhotos': await exportCatalogue(true); break;
+    case 'exportCatalogueExcel': await exportCatalogue('excel'); break;
+    case 'exportReportExcel': exportCsv('excel'); break;
     default: showDialog(action,value);
   }
 }
