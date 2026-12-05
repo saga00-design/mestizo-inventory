@@ -125,7 +125,7 @@ export function catalogue(s) {
     ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
-    + `<div class="actions">${btn('import')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
+    + `<div class="actions">${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportPhotos','exportCataloguePhotos','','primary')}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${filters(s,list,false)}`
     + sections.map(section=>{const items=products.filter(item=>s.archived || item.section===section.id);return `<section><div class="heading"><h2>${esc(section.name)}</h2><span>${items.length} ${text('product')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')
     + (products.length?'':empty('noProducts'));
 }
@@ -148,7 +148,7 @@ export function reports(s) {
   const choice = opts(s.months.map(month => ({ ...month, name: monthName(month.id) })), s.reportMonth || s.month);
   return heading('reports') + `<div class="actions">${btn('backup','backup')}${btn('activity','activity')}</div>
     ${s.months.length ? form('report', `<div class="inline">${field('month', `<select name="month">${choice}</select>`)}${submit('load')}</div>`) : empty('noSessions')}
-    ${report ? `<div class="heading"><h2>${monthName(report.month)}</h2>${btn('exportCsv','exportCsv')}</div>
+    ${report ? `<div class="heading"><h2>${monthName(report.month)}</h2><div class="actions">${btn('exportCsv','exportCsv')}${btn('exportPhotos','exportReportPhotos','','primary')}</div></div>
     ${report.prior ? `<p>${text('previous')} · ${monthName(report.prior)}</p>` : `<p>${text('baseline')}</p>`}
     <div class="cards">${[['department',report.departments],['employee',report.employees]].map(([label, rows]) =>
       `<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${rows.map(row =>

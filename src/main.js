@@ -5,6 +5,7 @@ import * as view from './views.js';
 import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
 import { parseInventory, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
+import { exportRows, makeZip } from './inventory-export.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -275,14 +276,14 @@ async function computeReport(month) {
     for (const item of part.items) {
       const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
       const current = counts.get(item.id);
-      rows.push({ section: part.name, department: part.department, name: item.name, unit: item.unit, barcode: item.barcode,
+      rows.push({ section: part.name, department: part.department, id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status,
         current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
     }
   }
   const planned = new Set(parts.flatMap(part => part.items.map(item => item.id)));
   for (const product of state.products.filter(product => !product.archived && !planned.has(product.id))) {
     rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', name: product.name,
-      unit: product.unit, barcode: product.barcode, missing: true });
+      id:product.id, unit: product.unit, barcode: product.barcode, category:product.category, location:product.location, notes:product.notes, photo:product.photo, countDate:product.countDate, month, status:'not in session', missing: true });
   }
   return { month, prior: previous.month, rows, departments: [...departmentStats.values()], employees: [...employeeStats.values()] };
 }
@@ -298,13 +299,43 @@ async function showActivity() {
     <time>${view.esc(row.at?.toDate().toLocaleString(language()))}</time></li>`).join('')}</ul>`;
   dialog.showModal();
 }
-function exportCsv() {
-  const { report, rid } = state;
-  const columns = ['department','section','product','barcode','unit','quantity','previous','difference'];
-  const rows = report.rows.map(row => [
-    row.department,row.section,row.name,row.barcode,row.unit,row.missing ? t('missing') : row.current ?? t('uncounted'),row.previous,row.difference,
-  ]);
-  download(`${rid}-${report.month}.csv`, csv([columns.map(t), ...rows]), 'text/csv;charset=utf-8');
+function downloadInventory(records, filename, withPhotos) {
+  const {rows,files}=exportRows(records,withPhotos);
+  const content='\uFEFF'+csv(rows);
+  if(withPhotos){
+    const zip=makeZip([{name:'inventory.csv',bytes:content},...files]);
+    download(filename+'-with-photos.zip',zip,'application/zip');
+  }else download(filename+'.csv',content,'text/csv;charset=utf-8');
+}
+function exportCsv(withPhotos=false) {
+  const {report,rid}=state;
+  if(!state.manage||!report)throw new Error('permission');
+  downloadInventory(report.rows,`${rid}-${report.month}`,withPhotos);
+}
+async function exportCatalogue(withPhotos=false) {
+  if(!state.manage)throw new Error('permission');
+  online();
+  const rid=state.rid, version=restaurantVersion;
+  const [products,sections,departments,baselines,months]=await Promise.all(
+    ['products','sections','departments','baselines','sessions'].map(group=>db.listRestaurant(rid,group)));
+  const latest=months.sort((a,b)=>b.id.localeCompare(a.id))[0];
+  const counts=new Map(), statuses=new Map();
+  if(latest){
+    const parts=await db.listSessionSections(rid,latest.id);
+    await Promise.all(parts.map(async part=>{
+      for(const item of part.items)statuses.set(item.id,part.status);
+      for(const count of await db.getCounts(rid,latest.id,part.id,part.round))counts.set(count.id,count.quantity);
+    }));
+  }
+  if(version!==restaurantVersion||!state.manage)throw new Error('permission');
+  const base=new Map(baselines.map(row=>[row.id,row.quantity]));
+  const records=products.filter(p=>!p.archived).map(p=>{
+    const part=sections.find(s=>s.id===p.section), previous=base.get(p.id), current=counts.get(p.id);
+    return {...p,section:part?.name||'',department:departments.find(d=>d.id===part?.department)?.name||'',
+      previous,current,difference:previous===undefined||current===undefined?undefined:current-previous,
+      month:statuses.has(p.id)?latest?.id||'':'',status:statuses.get(p.id)||''};
+  }).sort((a,b)=>a.section.localeCompare(b.section)||String(a.category||'').localeCompare(String(b.category||''))||String(a.name||'').localeCompare(String(b.name||'')));
+  downloadInventory(records,`${rid}-catalogue-${new Date().toISOString().slice(0,10)}`,withPhotos);
 }
 
 async function handleAction(action, value) {
@@ -350,6 +381,9 @@ async function handleAction(action, value) {
       online(); download(`${state.rid}-backup.json`, JSON.stringify(await db.backup(state.rid),null,2), 'application/json'); break;
     case 'activity': await showActivity(); break;
     case 'exportCsv': exportCsv(); break;
+    case 'exportReportPhotos': exportCsv(true); break;
+    case 'exportCatalogueCsv': await exportCatalogue(); break;
+    case 'exportCataloguePhotos': await exportCatalogue(true); break;
     default: showDialog(action,value);
   }
 }
