@@ -9,6 +9,12 @@ import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
 import { preferredRestaurant } from './catalogue-display.js';
 
+// Strip referral tracking without a navigation or losing the current session.
+if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
+  const url=new URL(location.href);
+  for(const key of [...url.searchParams.keys()])if(key.startsWith('utm_'))url.searchParams.delete(key);
+  if(url.href!==location.href)history.replaceState(history.state,'',url.pathname+url.search+url.hash);
+}
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const notice = document.querySelector('#notice');
@@ -630,5 +636,10 @@ async function initialiseUser(user) {
 }
 if(db.configured)db.observeUser(initialiseUser);
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(registration=>{
+    if(navigator.onLine)registration.update().catch(()=>{});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible'&&navigator.onLine)registration.update().catch(()=>{});
+    });
+  }).catch(()=>{});
 }

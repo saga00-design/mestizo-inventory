@@ -2,7 +2,7 @@ const CACHE = 'mestizo-__BUILD__';
 const ASSETS = /* __PRECACHE__ */ [];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path=>new Request(path,{cache:'reload'})))));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(Promise.all([
@@ -16,7 +16,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(() => caches.open(CACHE).then(cache => cache.match('/'))));
+    event.respondWith(fetch(request,{cache:'no-store'}).catch(() => caches.open(CACHE).then(cache => cache.match('/'))));
     return;
   }
   if (ASSETS.includes(url.pathname)) {

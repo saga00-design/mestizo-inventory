@@ -117,3 +117,7 @@ The saved catalogue is read from the server when online. Managers land in Catalo
 ### Excel export with embedded photos
 
 Export Excel downloads a self-contained .xlsx workbook with one sheet per inventory section, photo thumbnails beside each item, counts and all catalogue fields. Images use the original saved JPEG bytes; products without a saved photo are marked No photo. The workbook can be opened offline. CSV remains available for plain data; the ZIP button has been removed. No new Firebase service or dependency is required.
+
+### Single production address
+
+The official URL is https://mestizo-inventory.web.app/. UTM referral parameters are removed from the address bar without reloading. Hosting revalidates responses and the service worker fetches online navigations without using stale HTTP cache. Offline navigation remains available. The service worker can wait for old app tabs to close before activation; it never forces a reload during a stock count. All future releases target the same Firebase Hosting project and database.
