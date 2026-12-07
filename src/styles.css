@@ -157,3 +157,5 @@ form[data-form=invoice],form[data-form=parLevel],form[data-form=monthlyGP]{grid-
 .report-department-filter{display:flex;gap:.8rem;align-items:end;flex-wrap:wrap;margin:.8rem 0}.report-department-filter .field{flex:0 1 280px}.report-department-filter p{flex:1 1 220px;margin:.3rem 0}
 
 .report-code-filter{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:.6rem 0}.report-code-filter .field{flex:0 1 250px}.report-code-filter>div{flex:1 1 250px}.report-code-filter p{margin:.2rem 0}
+
+.report-department-filter .field{min-width:min(100%,180px)}

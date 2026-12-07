@@ -34,7 +34,7 @@ const state = {
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
   months: [], parts: [], products: [], departments: [], sections: [], staff: [], staffNames: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportCodeFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
+  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -98,7 +98,7 @@ function clearRestaurant() {
   clearPart();
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
-    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportCodeFilter:'all', reportLoading:false,
+    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportLoading:false,
     archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
@@ -375,14 +375,14 @@ async function computeReport(month) {
       const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
       const counted=counts.get(item.id),current=counted?.quantity;
       const privateData=valuation.find(v=>v.id===part.id),costPrice=privateData?.prices?.[item.id];
-      rows.push({ section: part.name, department: part.department, assignee:part.assignee||'', countedById:counted?.updatedBy||'', id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?displayName(counted.updatedBy,state.staff,state.staffNames,t('staffNameMissing')):'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
+      rows.push({ section: part.name, sectionId:part.id, department: part.department, assignee:part.assignee||'', countedById:counted?.updatedBy||'', id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?displayName(counted.updatedBy,state.staff,state.staffNames,t('staffNameMissing')):'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
         ...(fbActive()?{supplier:privateData?.suppliers?.[item.id],costPrice,stockValue:valueOf(old,costPrice),nextValue:valueOf(current,costPrice)}:{}),
         current, previous: old, difference: discrepancy(old,current) });
     }
   }
   const planned = new Set(parts.flatMap(part => part.items.map(item => item.id)));
   for (const product of state.products.filter(product => !product.archived && !planned.has(product.id))) {
-    rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', department:state.departments.find(d=>d.id===state.sections.find(p=>p.id===product.section)?.department)?.name||'', name: product.name,
+    rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', sectionId:product.section, department:state.departments.find(d=>d.id===state.sections.find(p=>p.id===product.section)?.department)?.name||'', name: product.name,
       id:product.id, unit: product.unit, barcode: product.barcode, category:product.category, location:product.location, notes:product.notes, photo:product.photo, countDate:product.countDate, month, status:'not in session', missing: true });
   }
   const openingVerified=previous.month===priorMonth(month),result=reconcile(rows,ledger,openingVerified),observations=new Map();
@@ -851,7 +851,8 @@ document.addEventListener('change', async event => {
       return;
     }
     switch (field.id) {
-      case 'report-department': state.reportDepartment=field.value;render();return;
+      case 'report-department': state.reportDepartment=field.value;state.reportSection='';render();return;
+      case 'report-section': state.reportSection=field.value;render();return;
       case 'report-code-filter': state.reportCodeFilter=codeFilters.includes(field.value)?field.value:'all';render();return;
       case 'language':
         setLanguage(field.value);
