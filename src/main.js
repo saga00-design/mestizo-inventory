@@ -14,6 +14,7 @@ import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from 
 import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
+import { attachCodes, codeFilters } from './report-codes.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
 
@@ -33,7 +34,7 @@ const state = {
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
   months: [], parts: [], products: [], departments: [], sections: [], staff: [], staffNames: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
+  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportCodeFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -97,7 +98,7 @@ function clearRestaurant() {
   clearPart();
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
-    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportLoading:false,
+    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportCodeFilter:'all', reportLoading:false,
     archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
@@ -403,8 +404,8 @@ async function refreshReport(month=state.reportMonth||state.month||state.default
 }
 function exportConsumption(){
  const r=state.report;if(!state.manage||!r)throw Error('permission');
- const fields=['section','name','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','difference','consumption','wasted','broken','unclassified','status'];
- download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...r.rows.map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
+ const fields=['section','name','currentBarcode','supplierCode','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','difference','consumption','wasted','broken','unclassified','status'];
+ download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...attachCodes(r.rows,state.products).map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
 }
 async function showActivity() {
   const rows = (await db.listRestaurant(state.rid, 'audit')).sort((a,b) => (b.at?.seconds || 0) - (a.at?.seconds || 0));
@@ -851,6 +852,7 @@ document.addEventListener('change', async event => {
     }
     switch (field.id) {
       case 'report-department': state.reportDepartment=field.value;render();return;
+      case 'report-code-filter': state.reportCodeFilter=codeFilters.includes(field.value)?field.value:'all';render();return;
       case 'language':
         setLanguage(field.value);
         render();

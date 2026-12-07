@@ -155,3 +155,5 @@ form[data-form=invoice],form[data-form=parLevel],form[data-form=monthlyGP]{grid-
 .report-column-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.45rem .8rem}.report-column-options label{display:flex;gap:.6rem;align-items:center;min-height:38px;padding:.3rem .45rem;border:1px solid var(--line);border-radius:.4rem;font-size:.93rem}.report-column-options input{width:18px;height:18px;flex-shrink:0}form[data-form=reportColumns]{grid-template-columns:minmax(0,1fr)}
 
 .report-department-filter{display:flex;gap:.8rem;align-items:end;flex-wrap:wrap;margin:.8rem 0}.report-department-filter .field{flex:0 1 280px}.report-department-filter p{flex:1 1 220px;margin:.3rem 0}
+
+.report-code-filter{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:.6rem 0}.report-code-filter .field{flex:0 1 250px}.report-code-filter>div{flex:1 1 250px}.report-code-filter p{margin:.2rem 0}
