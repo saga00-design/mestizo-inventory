@@ -437,7 +437,8 @@ function downloadInventory(records, filename, withPhotos) {
 function exportCsv(withPhotos=false) {
   const {report,rid}=state;
   if(!state.manage||!report)throw new Error('permission');
-  downloadInventory(report.rows,`${rid}-${report.month}`,withPhotos);
+  const records=attachCodes(report.rows,state.products).map(row=>({...row,photo:row.currentPhoto}));
+  downloadInventory(records,`${rid}-${report.month}`,withPhotos);
 }
 async function exportCatalogue(withPhotos=false) {
   if(!state.manage)throw new Error('permission');

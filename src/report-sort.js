@@ -11,7 +11,7 @@ export function sortReportRows(rows,sort,employeeName=r=>r.countedBy){
  const col=columns.find(c=>c[0]===sort?.key);
  if(!col)return rows.slice();
  const [key,prop]=col,dir=sort.direction==='desc'?-1:1;
- const get=r=>key==='employee'?employeeName(r):key==='countState'?statusRank[r.countStatus]:r[prop];
+ const get=r=>key==='photo'?Number(Boolean(r.currentPhoto)):key==='employee'?employeeName(r):key==='countState'?statusRank[r.countStatus]:r[prop];
  return rows.slice().sort((a,b)=>{
   const x=get(a),y=get(b);
   let order=0;
