@@ -32,3 +32,13 @@ test('actual item counts, location selection, and pagination',()=>{
  const bar=rows.filter(r=>r.section==='bar-1');
  assert.equal(stockPage(bar,0).items.length,30);assert.equal(stockPage(bar,7).items.length,17);assert.equal(stockPage(bar,9).pages,8);
 });
+
+import {stockValues} from '../src/fb-stock.js';
+test('stock value by location and grand total, excludes unknown and archived, reflects quantity changes',()=>{
+ const items=[{id:'a',section:'bar-1',name:'A',costPrice:10},{id:'b',section:'bar-2',name:'A',costPrice:12},{id:'c',section:'bodega-esquina',name:'A',costPrice:7.25},{id:'d',section:'bar-1',name:'D',costPrice:100},{id:'e',section:'bar-1',name:'E'},{id:'f',section:'bar-1',name:'F',costPrice:100,archived:true},{id:'g',section:'bar-2',name:'G',costPrice:0},{id:'h',section:'bar-2',name:'H',costPrice:10}];
+ const base=new Map([['a',3],['b',2],['c',4],['e',10],['f',20],['g',15],['h',0]]);
+ const first=stockValues(items,base,drinkSections);
+ assert.deepEqual([...first.byLocation.values()],[30,24,29]);assert.equal(first.total,83);assert.equal(first.duplicate,false);
+ base.set('a',4);assert.equal(stockValues(items,base,drinkSections).total,93);
+ assert.equal(stockValues([...items,{...items[0],id:'duplicate'}],base,drinkSections).duplicate,true);
+});

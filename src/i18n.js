@@ -12,6 +12,7 @@ const strings = {
   supplier: ['Supplier','Proveedor','आपूर्तिकर्ता'],
   costPrice: ['Cost price (£)','Precio de coste (£)','लागत मूल्य (£)'],
   stockValue: ['Stock value','Valor de existencias','मौज्दात मूल्य'],
+  totalStockValue: ['Total stock value','Valor total de existencias','कुल मौज्दात मूल्य'],
   nextValue: ['Counted stock value','Valor del conteo','गणना मूल्य'],
   knownValueOnly: ['Known quantities and costs only','Solo cantidades y costes conocidos','ज्ञात मात्रा र लागत मात्र'],
   fbImportHelp: ['Import the combined drinks CSV. Bar 1, Bar 2 and Bodega Esquina are created automatically. Supplier, cost_price, notes and source_total_cost are retained. Blank quantities stay uncounted.','Importa el CSV combinado. Se crean Bar 1, Bar 2 y Bodega Esquina. Se conservan proveedor, coste y notas.','संयुक्त पेय CSV आयात गर्नुहोस्। तीन खण्ड स्वतः बनाइन्छन्। आपूर्तिकर्ता र लागत सुरक्षित रहन्छन्।'],

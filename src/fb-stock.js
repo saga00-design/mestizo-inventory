@@ -33,3 +33,26 @@ export function stockPage(items,page=0,size=30){
  const index=Math.min(pages-1,Math.max(0,Math.floor(Number(page)||0)));
  return {items:items.slice(index*size,(index+1)*size),index,pages,start:items.length?index*size+1:0,end:Math.min((index+1)*size,items.length)};
 }
+
+// Full active catalogue valuation, independent of location selection, search or pagination.
+export function stockValues(products,baselines,sections){
+ const byLocation=new Map(sections.map(s=>[s.id,0]));
+ let duplicate=false;
+ const seen=new Set();
+ for(const p of products){
+   if(p.archived||!byLocation.has(p.section))continue;
+   const key=stockIdentity(p.section,p.barcode,p.name);
+   if(seen.has(key)){duplicate=true;continue;}
+   seen.add(key);
+   const value=valueOf(baselines.get(p.id),p.costPrice);
+   if(value!==undefined)byLocation.set(p.section,byLocation.get(p.section)+value);
+ }
+ // Round each location to pennies so the grand total agrees with the displayed locations.
+ let pennies=0;
+ for(const [id,value] of byLocation){
+   const rounded=Math.round((value+Number.EPSILON)*100);
+   pennies+=rounded;
+   byLocation.set(id,rounded/100);
+ }
+ return {byLocation,total:pennies/100,duplicate};
+}

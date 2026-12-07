@@ -1,7 +1,7 @@
 import { t, language } from './i18n.js';
 import { catalogueGroups } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
-import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage } from './fb-stock.js';
+import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage, stockValues } from './fb-stock.js';
 import { masterMode, masterCount } from './master-stock.js';
 import { MAX_STOCK } from './quick-quantity.js';
 
@@ -131,7 +131,9 @@ export function catalogue(s) {
   const tabs=fb?locationTabs(s.sections,s.products):[];
   const selected=fb&&!s.archived?selectedLocation(s.sections,s.products,s.locationFilter):'';
   const totals=stockTotals(s.products);
-  const locationNav=fb&&!s.archived?`<nav class="location-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}>${esc(part.name)} · ${stockTotals(s.products.filter(p=>p.section===part.id)).unique}</button>`).join('')}</nav>`:'';
+  const valuation=fb?stockValues(s.products,s.productBaselines,tabs):null;
+  const showValue=value=>valuation?.duplicate||totals.duplicates?'—':money(value);
+  const locationNav=fb&&!s.archived?`<div class="stock-value-bar"><nav class="location-tabs value-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}><span>${esc(part.name)}</span><strong>${showValue(valuation.byLocation.get(part.id))}</strong></button>`).join('')}</nav><div class="grand-stock-value" role="status"><span>${text('totalStockValue')}</span><strong>${showValue(valuation.total)}</strong></div></div>`:'';
   const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected));
   const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
   const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
@@ -153,7 +155,7 @@ export function catalogue(s) {
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${master?masterCount(s.products):fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(master?'masterProducts':fb?'stockItems':'products')}</p>`
     + (fb&&totals.duplicates?`<p class="duplicate-warning" role="status">${totals.records} ${text('savedRecords')} · ${totals.duplicates} ${text('extraRecords')}. ${text('duplicateWarning')}</p>`:'')
     + `<div class="actions">${`<button type="button" class="refresh-icon" data-action="refreshCatalogue" aria-label="${text('refreshCatalogue')}" title="${text('refreshCatalogue')}" ${s.configLoading?'disabled aria-busy="true"':''}><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
-    + (fb&&!totals.duplicates?`<p class="muted">${text('stockValue')}: ${money(list.reduce((sum,p)=>sum+(valueOf(s.productBaselines.get(p.id),p.costPrice)??0),0))} · ${text('knownValueOnly')}</p>`:'')
+    + (fb&&!s.archived?`<p class="muted">${text('knownValueOnly')}</p>`:'')
     + `<div id="catalogue-results">${pagination}`
     + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')+pagination+'</div>'
     + (products.length?'':empty('noProducts'));
