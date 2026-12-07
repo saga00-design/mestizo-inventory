@@ -28,6 +28,13 @@ export async function lookupBarcode(barcode) {
   }
   return '';
 }
+// Explicitly selected invoice image, processed in the browser. Never post automatically.
+export async function readInvoiceImage(file,onProgress=()=>{}){
+ if(!file?.type.startsWith('image/')||file.size>15000000)throw Error('invoiceScanError');
+ const {createWorker}=await import('tesseract.js');
+ const worker=await createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')onProgress(Math.round(m.progress*100));}});
+ try{const {data}=await worker.recognize(file);return data.text.slice(0,50000);}finally{await worker.terminate();}
+}
 export async function readLabel(file) {
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('eng');

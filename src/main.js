@@ -2,7 +2,8 @@ import './styles.css';
 import * as db from './data.js';
 import { t, language, setLanguage } from './i18n.js';
 import * as view from './views.js';
-import { compressPhoto, lookupBarcode, readLabel, scanVideo } from './media.js';
+import { compressPhoto, lookupBarcode, readLabel, scanVideo, readInvoiceImage } from './media.js';
+import { amount, grossProfit, valuation as stockValuation, replenishment, supplierPrices, invoiceHints } from './report-analysis.js';
 import { parseInventory, parseMasterFile, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
@@ -212,6 +213,7 @@ function showDialog(kind, id = '') {
   if (!dialog.open) dialog.showModal();
   if(kind==='spot')refreshSpotPicker();
 }
+function updateInvoiceHints(form){const output=form.querySelector('[data-invoice-hints]'),hints=invoiceHints(form.elements.invoiceText.value,state.products,form.elements.invoiceLocation.value);output.innerHTML=view.invoiceHintRows(state,hints);}
 function spotForm(){return dialog.querySelector('form[data-form="spot"]');}
 function updateSpotSelection(form,previous){
  const value=form.elements.source.value,item=state.products.find(p=>p.id===value&&!p.archived);
@@ -341,10 +343,11 @@ async function transition(action, changes = {}) {
 
 async function computeReport(month) {
   const rid = state.rid;
-  const [previous, parts, valuation, ledger] = await Promise.all([
+  const fb=fbActive();
+  const [previous, parts, valuation, ledger, pars, gp] = await Promise.all([
     db.previousCounts(rid,month),
     db.listSessionSections(rid,month),
-    fbActive()?db.listSessionValuation(rid,month):Promise.resolve([]),db.listLedger(rid,month),
+    fb?db.listSessionValuation(rid,month):Promise.resolve([]),db.listLedger(rid,month),db.listParLevels(rid),fb?db.readMonthlyGP(rid,month):Promise.resolve(null),
   ]);
   const baselines = new Map(previous.baselines.map(item => [item.id,item.quantity]));
   const rows = [];
@@ -378,7 +381,14 @@ async function computeReport(month) {
     rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', name: product.name,
       id:product.id, unit: product.unit, barcode: product.barcode, category:product.category, location:product.location, notes:product.notes, photo:product.photo, countDate:product.countDate, month, status:'not in session', missing: true });
   }
-  const openingVerified=previous.month===priorMonth(month);return {month,prior:previous.month,...reconcile(rows,ledger,openingVerified),progress:progressOf(rows),openingVerified,ledger:ledger.sort((a,b)=>b.date.localeCompare(a.date)),departments:[...departmentStats.values()],employees:[...employeeStats.values()]};
+  const openingVerified=previous.month===priorMonth(month),result=reconcile(rows,ledger,openingVerified),observations=new Map();
+  for(const r of rows){if(typeof r.current==='number')observations.set(r.id,{quantity:r.current,date:r.countDate||month,source:'monthlyCount'});}
+  for(const e of ledger.filter(e=>e.kind==='spot').sort((a,b)=>a.date.localeCompare(b.date)||(a.updatedAt?.seconds||0)-(b.updatedAt?.seconds||0))){for(const l of e.lines){const old=observations.get(l.productId),date=e.date;if(!old||date>String(old.date).slice(0,10)){observations.set(l.productId,{quantity:l.quantity,date,source:'spot'});}}}
+  let opening,closing;
+  if(fb&&openingVerified){const previousPrices=await db.listSessionValuation(rid,previous.month),prices=new Map(previousPrices.flatMap(p=>Object.entries(p.prices||{}))),oldRows=Object.entries(previous.bySection).flatMap(([section,items])=>Object.entries(items).map(([id,quantity])=>({id,quantity})));
+    opening=stockValuation(oldRows,prices);}
+  if(fb&&parts.length&&parts.every(p=>p.status==='approved'))closing=stockValuation(rows.filter(r=>!r.missing).map(r=>({id:r.id,quantity:r.current})),new Map(rows.map(r=>[r.id,r.costPrice])));
+  return {month,prior:previous.month,...result,progress:progressOf(rows),openingVerified,opening,closing,gp,gpResult:gp?grossProfit(gp):null,pars,replenishment:replenishment(state.products,pars,observations),ledger:ledger.sort((a,b)=>b.date.localeCompare(a.date)),departments:[...departmentStats.values()],employees:[...employeeStats.values()]};
 }
 let reportRequest=0;
 async function refreshReport(month=state.reportMonth||state.month||state.defaultMonth){
@@ -458,6 +468,10 @@ async function handleAction(action, value) {
     case 'tab': clearPart(); state.tab = value; saveRoute(); render();if(value==='reports')await refreshReport();break;
     case 'refreshCatalogue': {await refreshConfiguration();if(state.manage){await refreshReport(state.month||state.defaultMonth);if(state.report){const p=state.report.progress;notice.textContent=t('notCounted')+': '+p.missing+' · '+t('zeroConfirmed')+': '+p.zero+' · '+t('notPlanned')+': '+p.notPlanned;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true;},7000);}}break;}
     case 'refreshReport': await refreshReport();break;
+    case 'supplierAnalysis': {const report=state.report;if(!state.manage||!report)break;const version=restaurantVersion,request=reportRequest;const older=await db.listLedger(state.rid,priorMonth(report.month));if(version===restaurantVersion&&request===reportRequest&&state.report===report){report.supplierPrices=supplierPrices(report.ledger,older);render();}break;}
+    case 'scanInvoiceImage': {const form=dialog.querySelector('form[data-form="invoice"]'),file=form?.elements.invoiceImage?.files?.[0];if(!file||!state.manage)throw Error('invoiceScanError');const status=form.querySelector('[data-invoice-scan-status]'),button=form.querySelector('[data-action="scanInvoiceImage"]');button.disabled=true;status.textContent=t('loading');try{const raw=await readInvoiceImage(file,n=>{if(form.isConnected)status.textContent=t('loading')+' '+n+'%';});if(form.isConnected&&dialog.open){form.elements.invoiceText.value=raw;status.textContent=t('invoiceScanReady');updateInvoiceHints(form);}}catch{if(form.isConnected)status.textContent=t('invoiceScanError');}finally{button.disabled=false;}break;}
+    case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
+    case 'addInvoiceHint': {const form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===value&&!p.archived)||list.children.length>=50)break;let select=[...list.querySelectorAll('select')].find(x=>!x.value);if(!select){const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select');}select.value=value;select.closest('[data-line]')?.querySelector('input')?.focus();break;}
     case 'reportFilter': state.reportFilter=value;render();break;
     case 'exportConsumption': exportConsumption();break;
     case 'addInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list&&list.children.length<50){list.insertAdjacentHTML('beforeend',view.invoiceLine(state,Number(list.dataset.next||1)));list.dataset.next=String(Number(list.dataset.next||1)+1);}break;}
@@ -764,6 +778,8 @@ async function handleForm(kind, values) {
       if(!finished)return;
       break;
     }
+    case 'parLevel': {if(!state.manage)throw Error('permission');const item=state.products.find(p=>p.id===values.product&&!p.archived);if(!item)throw Error('analysisInvalid');const level=Number(values.level);if(!String(values.level).trim()||!Number.isFinite(level)||level<0||level>1000000)throw Error('analysisInvalid');await db.saveParLevel(rid,item.id,level,item.unit);if(rid===state.rid){dialog.close();await refreshReport();}return;}
+    case 'monthlyGP': {if(!state.manage||!fbActive()||!validMonth(values.month)||!values.confirmed)throw Error('analysisInvalid');const purchases=Number(values.purchases);if(!String(values.purchases).trim()||!Number.isFinite(purchases)||Math.abs(purchases)>1000000000)throw Error('analysisInvalid');const fields={opening:amount(values.opening),purchases:Math.round(purchases*100)/100,closing:amount(values.closing),sales:amount(values.sales),confirmed:true};if(!grossProfit(fields))throw Error('analysisInvalid');await db.saveMonthlyGP(rid,values.month,fields);if(rid===state.rid){dialog.close();await refreshReport(values.month);}return;}
     case 'invoice':
     case 'movement':
     case 'spot': {if(!state.manage)throw Error('permission');const entry=ledgerEntry(values,state.products),version=restaurantVersion,account=accountVersion;if(!confirm(t('ledgerConfirm')))return;await db.saveLedger(rid,entry.id||db.newId(),entry.fields);if(version!==restaurantVersion||account!==accountVersion)return;if(dialog.open)dialog.close();notify('saved');await refreshReport(entry.fields.month);return;}

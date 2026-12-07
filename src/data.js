@@ -99,6 +99,18 @@ export const listSessionSections = (rid, month) => read(session(rid, month, 'sec
 export const listSessionValuation = (rid, month) => read(session(rid,month,'baselines'));
 export const getCountsConfirmed=(rid,month,id,round)=>getDocsFromServer(group(count(rid,month,id,round))).then(s=>s.docs.map(unpack));
 export const listLedger=(rid,month)=>getDocsFromServer(query(group(restaurant(rid,'stockLedger')),where('month','==',month))).then(s=>s.docs.map(unpack));
+export const listParLevels=rid=>getDocsFromServer(group(restaurant(rid,'parLevels'))).then(s=>s.docs.map(unpack));
+export const listLedgerRange=(rid,start,end)=>getDocsFromServer(query(group(restaurant(rid,'stockLedger')),where('month','>=',start),where('month','<',end))).then(s=>s.docs.map(unpack));
+export const readMonthlyGP=(rid,month)=>getDocFromServer(ref(restaurant(rid,'monthlyGP',month))).then(s=>s.exists()?s.data():null);
+export async function saveParLevel(rid,id,level,unit){
+ if(typeof level!=='number'||!Number.isFinite(level)||level<0||level>1000000||!unit)throw Error('analysisInvalid');
+ await setDoc(ref(restaurant(rid,'parLevels',id)),{level,unit,...stamp()});
+}
+export async function saveMonthlyGP(rid,month,fields){
+ if(!validMonth(month))throw Error('analysisInvalid');
+ await setDoc(ref(restaurant(rid,'monthlyGP',month)),{...fields,...stamp()});
+}
+
 export async function saveLedger(rid,id,fields){
  if(!validMonth(fields.month)||fields.date.slice(0,7)!==fields.month)throw Error('ledgerInvalid');
  await runTransaction(db,async tx=>{
@@ -497,7 +509,7 @@ export function finalise(rid, month) {
   return batch.commit();
 }
 export async function backup(rid) {
-  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger'];
+  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger','parLevels','monthlyGP'];
   const result = Object.fromEntries(await Promise.all(names.map(async name => [name, await listRestaurant(rid, name)])));
   result.sessions = await Promise.all(result.sessions.map(async monthly => ({
     ...monthly,

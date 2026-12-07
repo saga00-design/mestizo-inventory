@@ -282,3 +282,5 @@ test('227-product stock section is permitted; price and baseline snapshot stays 
   assert.equal('prices' in available,false);
   assert.equal('costPrice' in available.items[0],false);
 });
+
+test('only venue managers can store par targets and verified GP inputs',async()=>{const par=restaurant+'/parLevels/mezcal',gp=restaurant+'/monthlyGP/2026-12';await assertSucceeds(setDoc(doc(manager(),par),{level:12,unit:'bottle',...stamp('manager')}));await assertFails(setDoc(doc(manager(),par),{level:-1,unit:'bottle',...stamp('manager')}));await assertFails(getDoc(doc(user('employee'),par)));await assertFails(getDoc(doc(user('other'),par)));const values={opening:100,purchases:50,closing:80,sales:300,confirmed:true};await assertSucceeds(setDoc(doc(manager(),gp),{...values,...stamp('manager')}));await assertFails(setDoc(doc(user('employee'),gp),{...values,...stamp('employee')}));await assertFails(setDoc(doc(manager(),gp),{...values,confirmed:false,...stamp('manager')}));});

@@ -190,6 +190,24 @@ service cloud.firestore {
           }
         }
       }
+      match /parLevels/{id} {
+        allow read: if manager(rid);
+        allow create, update: if manager(rid) && stamped(request.resource.data)
+          && request.resource.data.keys().hasOnly(['level','unit','updatedAt','updatedBy'])
+          && request.resource.data.level is number && request.resource.data.level >= 0 && request.resource.data.level <= 1000000
+          && request.resource.data.unit is string && request.resource.data.unit.size() > 0 && request.resource.data.unit.size() <= 40;
+      }
+      match /monthlyGP/{month} {
+        allow read: if manager(rid);
+        allow create, update: if manager(rid) && stamped(request.resource.data)
+          && month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+          && request.resource.data.keys().hasOnly(['opening','purchases','closing','sales','confirmed','updatedAt','updatedBy'])
+          && request.resource.data.opening is number && request.resource.data.opening >= 0 && request.resource.data.opening <= 1000000000
+          && request.resource.data.purchases is number && request.resource.data.purchases >= -1000000000 && request.resource.data.purchases <= 1000000000
+          && request.resource.data.closing is number && request.resource.data.closing >= 0 && request.resource.data.closing <= 1000000000
+          && request.resource.data.sales is number && request.resource.data.sales > 0 && request.resource.data.sales <= 1000000000
+          && request.resource.data.confirmed == true;
+      }
       match /stockLedger/{id} {
         allow read: if manager(rid);
         allow create: if manager(rid) && stamped(request.resource.data)
