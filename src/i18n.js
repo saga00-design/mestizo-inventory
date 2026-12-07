@@ -94,6 +94,8 @@ const strings = {
   reason: ['Reason', 'Motivo', 'कारण'],
   quantity: ['Quantity', 'Cantidad', 'परिमाण'],
   previous: ['Previous quantity', 'Cantidad anterior', 'अघिल्लो परिमाण'],
+  discrepancy: ['Discrepancy','Diferencia de conteo','गणना फरक'],
+  discrepancyHelp: ['Discrepancy = current physical count minus previous quantity. A change is not proof of loss; purchases, usage and transfers may explain it. A dash means either count is missing.','Diferencia = conteo actual menos cantidad anterior. No demuestra una pérdida. Un guion indica que falta un conteo.','फरक = हालको गणना घटाउ अघिल्लो मात्रा। यो नोक्सानीको प्रमाण होइन। ड्यासले गणना नभएको जनाउँछ।'],
   difference: ['Difference', 'Diferencia', 'फरक'],
   uncounted: ['Uncounted', 'Sin contar', 'नगनिएको'],
   missing: ['Missing from session', 'Falta en la sesión', 'सत्रमा छुटेको'],

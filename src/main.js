@@ -15,7 +15,7 @@ import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
 import { displayName } from './report-staff.js';
-import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns } from './report-columns.js';
+import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -376,7 +376,7 @@ async function computeReport(month) {
       const privateData=valuation.find(v=>v.id===part.id),costPrice=privateData?.prices?.[item.id];
       rows.push({ section: part.name, department: part.department, assignee:part.assignee||'', countedById:counted?.updatedBy||'', id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?displayName(counted.updatedBy,state.staff,state.staffNames,t('staffNameMissing')):'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
         ...(fbActive()?{supplier:privateData?.suppliers?.[item.id],costPrice,stockValue:valueOf(old,costPrice),nextValue:valueOf(current,costPrice)}:{}),
-        current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
+        current, previous: old, difference: discrepancy(old,current) });
     }
   }
   const planned = new Set(parts.flatMap(part => part.items.map(item => item.id)));
@@ -403,7 +403,7 @@ async function refreshReport(month=state.reportMonth||state.month||state.default
 }
 function exportConsumption(){
  const r=state.report;if(!state.manage||!r)throw Error('permission');
- const fields=['section','name','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','consumption','wasted','broken','unclassified','status'];
+ const fields=['section','name','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','difference','consumption','wasted','broken','unclassified','status'];
  download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...r.rows.map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
 }
 async function showActivity() {
