@@ -16,6 +16,7 @@ import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './st
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
 import { nextSort } from './report-sort.js';
+import {readMappings,lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
 import { countStep } from './quick-quantity.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
@@ -219,7 +220,19 @@ function showDialog(kind, id = '') {
   if (!dialog.open) dialog.showModal();
   if(kind==='spot')refreshSpotPicker();
 }
-function updateInvoiceHints(form){const output=form.querySelector('[data-invoice-hints]'),hints=invoiceHints(form.elements.invoiceText.value,state.products,form.elements.invoiceLocation.value);output.innerHTML=view.invoiceHintRows(state,hints);}
+function updateInvoiceHints(form){const output=form.querySelector('[data-invoice-hints]'),hints=invoiceHints(form.elements.invoiceText.value,state.products,form.elements.invoiceLocation.value,form.elements.supplier.value);output.innerHTML=view.invoiceHintRows(state,hints);}
+function invoiceLineState(row,auto=false){
+ const form=row.closest('form'),i=row.dataset.line,code=form.elements['supplier_code_'+i].value,supplier=form.elements.supplier.value,select=form.elements['product_'+i],status=row.querySelector('[data-pack-preview]');
+ try{const matches=code?lookupSupplierCode(state.products,supplier,code,form.elements.invoiceLocation.value):[];
+ if(auto&&code){if(matches.length===1)select.value=matches[0].product.id;else if(!matches.some(x=>x.product.id===select.value))select.value='';}
+ const match=matches.find(x=>x.product.id===select.value);
+ if(code&&!match){status.textContent=t(matches.length?'chooseCodeLocation':'supplierCodeInvalid');return;}
+ const mode=form.elements['pack_mode_'+i].value,pack=mode==='pack'?match?.mapping.packSize:1;
+ if(!pack){status.textContent=t('supplierCodeInvalid');return;}
+ const q=form.elements['qty_'+i].value,c=form.elements['cost_'+i].value;
+ status.textContent=(match?t('match_code')+' · '+match.mapping.packSize+' '+match.mapping.unit+' / '+t('supplierPacks')+' · ':'')+(q!==''&&c!==''?(()=>{const x=invoiceConversion(Number(q),Number(c),pack);return x.quantity+' '+(match?.product.unit||t('countingUnits'))+' · £'+x.cost.toFixed(4)+' / '+t('countingUnits')+' · £'+x.lineNet.toFixed(2);})():'');
+ }catch(e){status.textContent=t(e.message);}
+}
 function spotForm(){return dialog.querySelector('form[data-form="spot"]');}
 function updateSpotSelection(form,previous){
  const value=form.elements.source.value,item=state.products.find(p=>p.id===value&&!p.archived);
@@ -479,7 +492,10 @@ async function handleAction(action, value) {
     case 'supplierAnalysis': {const report=state.report;if(!state.manage||!report)break;const version=restaurantVersion,request=reportRequest;const older=await db.listLedger(state.rid,priorMonth(report.month));if(version===restaurantVersion&&request===reportRequest&&state.report===report){report.supplierPrices=supplierPrices(report.ledger,older);render();}break;}
     case 'scanInvoiceImage': {const form=dialog.querySelector('form[data-form="invoice"]'),file=form?.elements.invoiceImage?.files?.[0];if(!file||!state.manage)throw Error('invoiceScanError');const status=form.querySelector('[data-invoice-scan-status]'),button=form.querySelector('[data-action="scanInvoiceImage"]');button.disabled=true;status.textContent=t('loading');try{const raw=await readInvoiceImage(file,n=>{if(form.isConnected)status.textContent=t('loading')+' '+n+'%';});if(form.isConnected&&dialog.open){form.elements.invoiceText.value=raw;status.textContent=t('invoiceScanReady');updateInvoiceHints(form);}}catch{if(form.isConnected)status.textContent=t('invoiceScanError');}finally{button.disabled=false;}break;}
     case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
-    case 'addInvoiceHint': {const form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===value&&!p.archived)||list.children.length>=50)break;let select=[...list.querySelectorAll('select')].find(x=>!x.value);if(!select){const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select');}select.value=value;select.closest('[data-line]')?.querySelector('input')?.focus();break;}
+    case 'addInvoiceHint': {const [id,code]=JSON.parse(value),form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===id&&!p.archived))break;let select=[...list.querySelectorAll('select[name^="product_"]')].find(x=>!x.value);if(!select){if(list.children.length>=50)break;const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select[name^="product_"]');}select.value=id;const row=select.closest('[data-line]'),i=row.dataset.line;form.elements['supplier_code_'+i].value=code;invoiceLineState(row);form.elements['qty_'+i].focus();break;}
+    case 'matchSupplierCode': {const row=dialog.querySelector('[data-line="'+CSS.escape(value)+'"]');if(row)invoiceLineState(row,true);break;}
+    case 'addSupplierCode': {const list=dialog.querySelector('[data-supplier-rows]');if(list&&list.children.length<30){const i=Number(list.dataset.next||0);list.insertAdjacentHTML('beforeend',view.supplierCodeRow(i));list.dataset.next=String(i+1);}break;}
+    case 'removeSupplierCode': dialog.querySelector('[data-supplier-row="'+CSS.escape(value)+'"]')?.remove();break;
     case 'editReportProduct': {
       if(!state.manage||state.tab!=='reports'||!state.products.some(p=>p.id===value&&!p.archived))throw Error('reportProductUnavailable');
       showDialog('editProduct',value);break;
@@ -688,7 +704,7 @@ async function handleForm(kind, values) {
       if (values.photo.size) photo = await compressPhoto(values.photo);
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
       const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
-        barcode:values.barcode.trim(), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
+        barcode:values.barcode.trim(), supplierCodes:readMappings(values,required(values.unit)), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
       if(masterActive()&&(old?.masterId||drinkSections.some(s=>s.id===values.section))){
         if(old?.masterId&&old.section!==values.section)throw new Error('inventoryAccess');
         const {section,location,...shared}=fields;
@@ -845,6 +861,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('input', event => {
+  if(event.target.closest('form[data-form="invoice"] [data-line]')&&/^(qty_|cost_)/.test(event.target.name)){invoiceLineState(event.target.closest('[data-line]'));return;}
   if(event.target.id==='report-search'){state.reportQuery=event.target.value;render();return;}
   if(event.target.id==='spot-search'){const form=spotForm();if(form){delete form.dataset.barcode;refreshSpotPicker({autoSelect:Boolean(event.target.value.trim())});}return;}
   if (event.target.id !== 'search') return;
@@ -856,6 +873,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const field = event.target;
   try {
+    const invoice=field.closest('form[data-form="invoice"]');if(invoice){const row=field.closest('[data-line]');if(row){invoiceLineState(row,field.name.startsWith('supplier_code_'));return;}if(['supplier','invoiceLocation'].includes(field.name)){for(const r of invoice.querySelectorAll('[data-line]'))invoiceLineState(r,true);if(invoice.elements.invoiceText.value)updateInvoiceHints(invoice);return;}}
     if(field.id==='spot-location'){const form=spotForm();if(form)refreshSpotPicker({autoSelect:Boolean(form.dataset.barcode||form.querySelector('#spot-search').value.trim())});return;}
     if(field.id==='spot-product'){const form=spotForm();if(form)updateSpotSelection(form,form.dataset.selected||'');return;}
     if (field.dataset.count) {

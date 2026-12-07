@@ -6,6 +6,7 @@ import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
 import { isMaster, masterMode, masterKey, masterEdit, masterLocations, masterReadiness } from './master-stock.js';
 import { stepQuantity } from './quick-quantity.js';
 import { validMonth } from './stock-ledger.js';
+import { checkMappings, lookupSupplierCode } from './supplier-codes.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -119,7 +120,7 @@ export async function saveLedger(rid,id,fields){
  if(fields.kind!=='spot'&&monthly.data()?.status==='finalised')throw Error('ledgerClosed');
  if(old.exists())throw Error('invoiceDuplicate');
  const keys=[...new Set(fields.lines.map(l=>l.masterId||l.productId))],docs=await Promise.all(keys.map(k=>tx.get(ref(restaurant(rid,'products',k))))),items=new Map(docs.map(s=>[s.id,s.data()]));
- for(const l of fields.lines){const item=items.get(l.masterId||l.productId);if(!item||item.archived||item.unit!==l.unit||item.name!==l.name)throw Error('ledgerInvalid');if(l.masterId){if(!isMaster(item)||!masterLocations.some(s=>s.id===l.section)||l.productId!==l.section+'~'+l.masterId)throw Error('ledgerInvalid');}else if(isMaster(item)||item.section!==l.section)throw Error('ledgerInvalid');}
+ for(const l of fields.lines){const item=items.get(l.masterId||l.productId);if(!item||item.archived||item.unit!==l.unit||item.name!==l.name)throw Error('ledgerInvalid');if(l.masterId){if(!isMaster(item)||!masterLocations.some(s=>s.id===l.section)||l.productId!==l.section+'~'+l.masterId)throw Error('ledgerInvalid');}else if(isMaster(item)||item.section!==l.section)throw Error('ledgerInvalid');if(l.supplierCode){const matches=lookupSupplierCode([{...item,id:l.productId,masterId:l.masterId,section:l.section}],fields.supplier,l.supplierCode,l.section);if(matches.length!==1||(l.packSize!==1&&matches[0].mapping.packSize!==l.packSize))throw Error('supplierCodeInvalid');}}
  tx.set(target,{...fields,...stamp()});audit(rid,tx,{kind:'catalogue',target:id,operation:'stockLedger',session:fields.month,reason:fields.kind});
  });
 }
@@ -217,7 +218,8 @@ export function saveConfig(rid, groupName, id, fields) {
   audit(rid, batch, { kind: 'configuration', entity: groupName, target: id });
   return batch.commit();
 }
-export function saveProduct(rid, id, fields, baseline) {
+export async function saveProduct(rid, id, fields, baseline) {
+  if(fields.supplierCodes?.length)checkMappings(await listRestaurantConfirmed(rid,'products'),id,fields.supplierCodes);
   const batch = writeBatch(db);
   batch.set(ref(restaurant(rid, 'products', id)), { ...fields, ...stamp() });
   if (baseline !== undefined) batch.set(ref(restaurant(rid, 'baselines', id)), { quantity: baseline, ...stamp() });
@@ -425,6 +427,7 @@ export async function importMasterProducts(rid,rows,progress=()=>{},shouldStop=(
 }
 export async function saveMasterProduct(rid,id,fields,section,quantity,cost,supplier,creating){
  const products=await listRestaurantConfirmed(rid,'products');
+ checkMappings(products,id,fields.supplierCodes||[]);
  if(products.some(p=>isMaster(p)&&p.id!==id&&masterKey(p.name)===masterKey(fields.name)))throw new Error('masterDuplicate');
  await runTransaction(db,async tx=>{
    const venue=await tx.get(ref(restaurant(rid)));

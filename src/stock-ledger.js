@@ -1,3 +1,4 @@
+import {lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
 export const validMonth=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m);
 export function priorMonth(m){const [y,n]=m.split('-').map(Number);return n===1?(y-1)+'-12':y+'-'+String(n-1).padStart(2,'0');}
 export function countStatus(r){return r.missing?'notPlanned':typeof r.current!=='number'?'notCounted':r.current===0?'zeroConfirmed':'countConfirmed';}
@@ -18,8 +19,8 @@ export function ledgerEntry(v,products){
  const supplier=clean(v.supplier),invoiceNumber=clean(v.invoiceNumber),id=invoiceKey(supplier,invoiceNumber);
  if(!supplier||!invoiceNumber||supplier.length>120||invoiceNumber.length>120||id.length>1400)throw Error('ledgerInvalid');
  const indices=Object.keys(v).filter(k=>/^product_\d+$/.test(k)).map(k=>k.slice(8));if(!indices.length||indices.length>50)throw Error('ledgerInvalid');
- const lines=indices.map(i=>({...line(item(v['product_'+i]),v['qty_'+i]),cost:number(v['cost_'+i],true)}));
- return {id,fields:{kind,date,month,supplier,invoiceNumber,note,lines,net:lines.reduce((s,l)=>s+Math.round(l.quantity*l.cost*100),0)/100}};
+ const lines=indices.map(i=>{const p=item(v['product_'+i]),code=clean(v['supplier_code_'+i]),mode=v['pack_mode_'+i]||'unit';let pack=1;if(!['unit','pack'].includes(mode))throw Error('supplierCodeInvalid');if(code){const matches=lookupSupplierCode(products,supplier,code,p.section);if(matches.length!==1||matches[0].product.id!==p.id)throw Error('supplierCodeInvalid');if(mode==='pack')pack=matches[0].mapping.packSize;}else if(mode==='pack')throw Error('supplierCodeInvalid');const converted=invoiceConversion(number(v['qty_'+i]),number(v['cost_'+i],true),pack);return {...line(p,converted.quantity),...converted,...(code?{supplierCode:code}:{})};});
+ return {id,fields:{kind,date,month,supplier,invoiceNumber,note,lines,net:Math.round(lines.reduce((s,l)=>s+l.lineNet,0)*100)/100}};
  }
  const a=item(v.source),lines=[line(a,v.quantity,kind==='spot')];
  if(kind==='transfer'){const b=item(v.destination);if(!a.masterId||a.masterId!==b.masterId||a.section===b.section)throw Error('transferInvalid');lines.push(line(b,v.quantity));}
