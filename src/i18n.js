@@ -7,6 +7,8 @@ const strings = {
   camdenReplaceConfirm: ['Replace the active Camden catalogue with only Bar Inventory and Kitchen Inventory? Other catalogue items and sections will be deleted; historical counts will be kept.','¿Reemplazar el catálogo activo por solo Bar y Cocina? Se eliminarán los demás productos y secciones; se conservará el historial.','सक्रिय सूचीलाई बार र किचनले बदल्ने? अन्य सूची वस्तुहरू हटाइनेछन्; पुरानो इतिहास सुरक्षित रहनेछ।'],
   stockCount: ['Stock count','Conteo de existencias','मौज्दात गणना'],
   quantityPlus: ['Add one','Añadir uno','एक थप्नुहोस्'],
+  quantityPlusHalf: ['Add half a unit','Añadir media unidad','आधा एकाइ थप्नुहोस्'],
+  quantityMinusHalf: ['Remove half a unit','Restar media unidad','आधा एकाइ घटाउनुहोस्'],
   quantityMinus: ['Remove one','Restar uno','एक घटाउनुहोस्'],
   quantityInvalid: ['Invalid stock quantity. Open Edit to check the quantity.','Cantidad inválida. Abre Editar para revisar la cantidad.','अमान्य मात्रा। सम्पादन खोल्नुहोस्।'],
   supplier: ['Supplier','Proveedor','आपूर्तिकर्ता'],

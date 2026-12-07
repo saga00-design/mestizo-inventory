@@ -16,6 +16,7 @@ import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './st
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
 import { nextSort } from './report-sort.js';
+import { countStep } from './quick-quantity.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
 
@@ -313,15 +314,16 @@ function saveCount(product, value, reason) {
   const key = countKey(product);
   const previous = writes.get(key)?.event ?? state.counts.get(product)?.event ?? '';
   const write = db.saveCount(state.rid,state.month,state.part.id,state.part.round,product,value,previous,reason);
-  writes.set(key,write);
+  writes.set(key,{...write,quantity:value});
+  const pendingWrite=writes.get(key);
   failedCounts.delete(key);
   state.pending = true;
   const sync = document.querySelector('#sync-status');
   if (sync) sync.textContent = t('saving');
   write.committed.then(() => {
-    if (writes.get(key) === write) writes.delete(key);
+    if (writes.get(key) === pendingWrite) writes.delete(key);
   }, () => {
-    if (writes.get(key) === write) writes.delete(key);
+    if (writes.get(key) === pendingWrite) writes.delete(key);
     failedCounts.add(key);
     notify('countConflict');
   });
@@ -490,22 +492,24 @@ async function handleAction(action, value) {
     case 'addInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list&&list.children.length<50){list.insertAdjacentHTML('beforeend',view.invoiceLine(state,Number(list.dataset.next||1)));list.dataset.next=String(Number(list.dataset.next||1)+1);}break;}
     case 'removeInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list?.children.length>1)list.querySelector('[data-line="'+CSS.escape(value)+'"]')?.remove();break;}
     case 'confirmZero': {if(!state.part||state.part.assignee!==state.user.uid||!['inProgress','recount'].includes(state.part.status)||!state.part.items.some(i=>i.id===value))throw Error('permission');await saveCount(value,0);break;}
-    case 'quantityPlus':
-    case 'quantityMinus': {
-      if(!state.manage||state.tab!=='catalogue'||state.configLoading||state.archived)throw new Error('permission');
-      online();
-      const item=state.products.find(p=>p.id===value&&!p.archived);
-      if(!item)throw new Error('permission');
-      const rid=state.rid,version=restaurantVersion,account=accountVersion,key=rid+'|'+item.id;
-      if(quantityWrites.has(key))return;
-      quantityWrites.add(key);state.quantityWrites=quantityWrites;render();
-      try{
-        const next=await db.adjustCatalogueQuantity(rid,item,action==='quantityPlus'?1:-1);
-        if(version===restaurantVersion&&account===accountVersion){
-          if(next===undefined)state.productBaselines.delete(item.id);else state.productBaselines.set(item.id,next);
-          notify('saved');
-        }
-      }finally{quantityWrites.delete(key);if(version===restaurantVersion&&account===accountVersion)render();}
+    case 'countStep': {
+      const [id,delta]=JSON.parse(value);
+      if(!state.part||state.part.assignee!==state.user.uid||!['inProgress','recount'].includes(state.part.status)||!state.months.some(m=>m.id===state.month&&m.status==='open')||!state.part.items.some(i=>i.id===id))throw Error('permission');
+      const field=app.querySelector('[data-count="'+CSS.escape(id)+'"]');if(!field)return;
+      if(field.validity.badInput||!field.checkValidity())throw Error('error');
+      const current=field.value===''?undefined:quantity(field.value),next=countStep(current,delta,fbActive());
+      if(next===undefined||next===current)return;
+      field.value=String(next);
+      const prior=writes.get(countKey(id))?.quantity??state.counts.get(id)?.quantity;
+      if(next!==prior)saveCount(id,next).catch(()=>{});
+      break;
+    }
+    case 'formQuantityStep': {
+      const [name,delta]=JSON.parse(value),form=dialog.querySelector('form[data-form]');
+      if(!state.manage||!dialog.open||!form||!((form.dataset.form==='editProduct'&&name==='baseline')||(form.dataset.form==='spot'&&name==='quantity')))throw Error('permission');
+      const field=form.elements[name];if(!field||field.validity.badInput||(field.value!==''&&!field.checkValidity()))throw Error('error');
+      const current=field.value===''?undefined:quantity(field.value),next=countStep(current,delta,fbActive());
+      if(next!==undefined)field.value=String(next);
       break;
     }
     case 'resetDrinks': {
@@ -812,6 +816,8 @@ function required(value) {
   return clean;
 }
 
+// Keep the typed count in place while tapping its adjacent step buttons.
+document.addEventListener('pointerdown',event=>{if(event.target.closest('button[data-action="countStep"]'))event.preventDefault();});
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]');
   if (!button || button.disabled) return;
@@ -856,7 +862,8 @@ document.addEventListener('change', async event => {
         field.value = state.counts.get(field.dataset.count)?.quantity ?? '';
         return;
       }
-      saveCount(field.dataset.count,quantity(field.value));
+      const id=field.dataset.count,next=quantity(field.value),prior=writes.get(countKey(id))?.quantity??state.counts.get(id)?.quantity;
+      if(next!==prior)saveCount(id,next).catch(()=>{});
       return;
     }
     switch (field.id) {
