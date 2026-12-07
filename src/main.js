@@ -17,6 +17,7 @@ import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
 import { nextSort } from './report-sort.js';
 import {readMappings,lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
+import {matchVisual,usablePhoto} from './visual-match.js';
 import { countStep } from './quick-quantity.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
@@ -84,7 +85,7 @@ function showError(error) {
       : error?.message;
   notify(key && t(key) !== key ? key : 'error');
 }
-function clearFilters() { Object.assign(state, { search: '', barcodeSearch:'', category: '', cataloguePage:0 }); }
+function clearFilters() { Object.assign(state, { search: '', barcodeSearch:'', visualProductId:'', category: '', cataloguePage:0 }); }
 function clearPart() {
   stopPart?.();
   stopPart = null;
@@ -94,6 +95,7 @@ function clearPart() {
   clearFilters();
 }
 function clearRestaurant() {
+  closeVisual();
   stopScan();
   restaurantVersion++;
   stopMonths?.();
@@ -257,6 +259,38 @@ function refreshSpotPicker({autoSelect=false}={}){
  if(barcode){const label=document.createElement('span');label.textContent=t('barcode')+': '+barcode;const button=document.createElement('button');button.type='button';button.dataset.action='clearSpotBarcode';button.className='quiet';button.textContent=t('clearBarcode');code.append(label,button);}
  updateSpotSelection(form,previous);
 }
+let visualOverlay=null;
+function closeVisual(){if(visualOverlay){const d=visualOverlay;visualOverlay=null;if(d.open)d.close();d.remove();}}
+function openReportPhoto(id){
+ const row=state.report?.rows.find(r=>r.id===id);if(!state.manage||!row)return;
+ const product=state.products.find(p=>p.id===id&&!p.archived),photo=product?product.photo:row.photo;if(!usablePhoto(photo))return;
+ closeVisual();const d=document.createElement('dialog');visualOverlay=d;d.className='photo-viewer';d.innerHTML='<div class="heading"><h2>'+view.esc(product?.name||row.name)+'</h2>'+view.btn('close','closeVisual','','quiet')+'</div><img src="'+view.esc(photo)+'" alt="'+view.esc(product?.name||row.name)+'">';document.body.append(d);d.addEventListener('cancel',e=>{e.preventDefault();closeVisual();});d.showModal();
+}
+function openVisual(target){
+ const form=target==='spot'?spotForm():target.startsWith('invoice:')?dialog.querySelector('form[data-form="invoice"]'):null;
+ let products;
+ if(target==='spot'&&form)products=state.products.filter(p=>!form.elements.spotLocation.value||p.section===form.elements.spotLocation.value);
+ else if(target.startsWith('invoice:')&&form)products=state.products.filter(p=>!form.elements.invoiceLocation.value||p.section===form.elements.invoiceLocation.value);
+ else if(target==='search'&&state.tab==='dashboard'&&state.part)products=state.part.items;
+ else if(target==='search'&&state.tab==='catalogue'&&state.manage){const section=fbActive()?selectedLocation(state.sections,state.products,state.locationFilter):'';products=state.products.filter(p=>!p.archived&&(!section||p.section===section));}
+ else return;
+ products=products.filter(p=>!p.archived&&usablePhoto(p.photo));
+ if(!products.length){notify('visualNoPhotos');return;}
+ closeVisual();stopScan();const d=document.createElement('dialog');visualOverlay=d;d.className='visual-scanner';
+ d.innerHTML='<div class="heading"><h2>'+view.text('visualScan')+'</h2>'+view.btn('close','closeVisual','','quiet')+'</div><p>'+view.text('visualHelp')+'</p><label class="field"><span>'+view.text('visualCapture')+'</span><input type="file" accept="image/*" capture="environment" data-visual-file></label><label class="field"><span>'+view.text('visualUpload')+'</span><input type="file" accept="image/*" data-visual-file></label><p role="status" data-visual-status></p><div data-visual-results></div>';
+ const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab;let request=0;
+ const valid=()=>visualOverlay===d&&d.isConnected&&version===restaurantVersion&&account===accountVersion&&part===state.part?.id&&tab===state.tab&&(!form||form.isConnected&&dialog.open);
+ d.addEventListener('cancel',e=>{e.preventDefault();closeVisual();});
+ d.addEventListener('change',async e=>{if(!e.target.matches('[data-visual-file]'))return;const file=e.target.files?.[0];if(!file)return;const run=++request,status=d.querySelector('[data-visual-status]'),results=d.querySelector('[data-visual-results]');results.replaceChildren();status.textContent=t('loading');
+ try{const matches=await matchVisual(file,products,(n,total)=>{if(valid()&&run===request)status.textContent=t('loading')+' '+n+'/'+total;},()=>!valid()||run!==request);if(!valid()||run!==request)return;
+ status.textContent=t(matches.length?'visualReview':'visualNoPhotos');
+ for(const group of matches){const card=document.createElement('div');card.className='visual-match-row';const image=document.createElement('img');image.src=group.photo;image.alt='';card.append(image);const content=document.createElement('div'),title=document.createElement('strong');title.textContent=group.name;content.append(title);
+ for(const item of group.items){const button=document.createElement('button');button.type='button';button.textContent=(state.sections.find(s=>s.id===item.section)?.name||item.location||item.name);button.addEventListener('click',()=>{if(!valid()||run!==request)return;closeVisual();if(target==='spot'){delete form.dataset.barcode;form.elements.spotLocation.value=item.section;form.querySelector('#spot-search').value=item.name;refreshSpotPicker();const before=form.elements.source.value;form.elements.source.value=item.id;updateSpotSelection(form,before);form.elements.quantity.focus();}else if(target.startsWith('invoice:')){const i=target.split(':')[1],select=form.elements['product_'+i];if(select){select.value=item.id;invoiceLineState(select.closest('[data-line]'));form.elements['qty_'+i].focus();}}else{state.search='';state.barcodeSearch='';state.visualProductId=item.id;state.category='';state.cataloguePage=0;render({preserveFocus:false});}});content.append(button);}
+ card.append(content);results.append(card);}
+ }catch{if(valid()&&run===request)status.textContent=t('visualScanError');}
+ });
+ document.body.append(d);d.showModal();
+}
 let finishScan=null;
 function stopScan() {
   const overlay=document.querySelector('#scanner');
@@ -293,7 +327,7 @@ async function scan(target) {
       refreshSpotPicker({autoSelect:true});
       if(origin.elements.source.value)origin.elements.quantity.focus();else origin.elements.source.focus();
     }else{
-      state.search='';state.barcodeSearch=barcode;state.category='';state.cataloguePage=0;
+      state.search='';state.barcodeSearch=barcode;state.visualProductId='';state.category='';state.cataloguePage=0;
       render({preserveFocus:false});
     }
   };
@@ -496,6 +530,10 @@ async function handleAction(action, value) {
     case 'matchSupplierCode': {const row=dialog.querySelector('[data-line="'+CSS.escape(value)+'"]');if(row)invoiceLineState(row,true);break;}
     case 'addSupplierCode': {const list=dialog.querySelector('[data-supplier-rows]');if(list&&list.children.length<30){const i=Number(list.dataset.next||0);list.insertAdjacentHTML('beforeend',view.supplierCodeRow(i));list.dataset.next=String(i+1);}break;}
     case 'removeSupplierCode': dialog.querySelector('[data-supplier-row="'+CSS.escape(value)+'"]')?.remove();break;
+    case 'openReportPhoto': openReportPhoto(value);break;
+    case 'visualScan': openVisual(value);break;
+    case 'closeVisual': closeVisual();break;
+    case 'clearVisual': state.visualProductId='';state.cataloguePage=0;render();break;
     case 'editReportProduct': {
       if(!state.manage||state.tab!=='reports'||!state.products.some(p=>p.id===value&&!p.archived))throw Error('reportProductUnavailable');
       showDialog('editProduct',value);break;
@@ -866,7 +904,7 @@ document.addEventListener('input', event => {
   if(event.target.id==='spot-search'){const form=spotForm();if(form){delete form.dataset.barcode;refreshSpotPicker({autoSelect:Boolean(event.target.value.trim())});}return;}
   if (event.target.id !== 'search') return;
   state.search = event.target.value;
-  state.barcodeSearch='';
+  state.barcodeSearch='';state.visualProductId='';
   state.cataloguePage=0;
   render();
 });
