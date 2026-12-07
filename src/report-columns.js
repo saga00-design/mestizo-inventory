@@ -6,3 +6,6 @@ export function loadColumns(storage,uid,rid){try{const raw=storage.getItem(stora
 export function saveColumns(storage,uid,rid,keys){const selected=normalize(keys);try{storage.setItem(storageKey(uid,rid),JSON.stringify(selected));storage.setItem(storageKey(uid,rid)+':discrepancy','1');}catch{}return selected;}
 
 export function discrepancy(previous,current){if(!Number.isFinite(previous)||!Number.isFinite(current))return undefined;const value=current-previous;return Number(value.toFixed(6));}
+
+// The row number is a display-only column immediately before Product, not a saved preference.
+export function numberedColumns(visible){return visible.flatMap(col=>col[0]==='product'?[['rowNumber',''],col]:[col]);}

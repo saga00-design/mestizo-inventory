@@ -477,6 +477,10 @@ async function handleAction(action, value) {
     case 'scanInvoiceImage': {const form=dialog.querySelector('form[data-form="invoice"]'),file=form?.elements.invoiceImage?.files?.[0];if(!file||!state.manage)throw Error('invoiceScanError');const status=form.querySelector('[data-invoice-scan-status]'),button=form.querySelector('[data-action="scanInvoiceImage"]');button.disabled=true;status.textContent=t('loading');try{const raw=await readInvoiceImage(file,n=>{if(form.isConnected)status.textContent=t('loading')+' '+n+'%';});if(form.isConnected&&dialog.open){form.elements.invoiceText.value=raw;status.textContent=t('invoiceScanReady');updateInvoiceHints(form);}}catch{if(form.isConnected)status.textContent=t('invoiceScanError');}finally{button.disabled=false;}break;}
     case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
     case 'addInvoiceHint': {const form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===value&&!p.archived)||list.children.length>=50)break;let select=[...list.querySelectorAll('select')].find(x=>!x.value);if(!select){const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select');}select.value=value;select.closest('[data-line]')?.querySelector('input')?.focus();break;}
+    case 'editReportProduct': {
+      if(!state.manage||state.tab!=='reports'||!state.products.some(p=>p.id===value&&!p.archived))throw Error('reportProductUnavailable');
+      showDialog('editProduct',value);break;
+    }
     case 'reportFilter': state.reportFilter=value;render();break;
     case 'reportSort': {const table=app.querySelector('#report-detail-table'),left=table?.scrollLeft||0;state.reportSort=nextSort(state.reportSort,value);render();const updated=app.querySelector('#report-detail-table');if(updated){updated.scrollLeft=left;updated.querySelector('[data-action="reportSort"][data-value="'+CSS.escape(value)+'"]')?.focus({preventScroll:true});}break;}
     case 'reportResetFilters': state.reportFilter='all';state.reportCodeFilter='all';state.reportQuery='';state.reportSort={key:'product',direction:'asc'};render();break;
@@ -674,6 +678,7 @@ async function handleForm(kind, values) {
     case 'editStaff': await db.saveStaff(rid,required(values.uid),required(values.name),values.role); break;
     case 'editProduct': {
       const old = state.products.find(item => item.id === values.id);
+      if(values.id&&!old)throw Error('reportProductUnavailable');
       let photo = values.removePhoto ? '' : old?.photo || '';
       if (values.photo.size) photo = await compressPhoto(values.photo);
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
