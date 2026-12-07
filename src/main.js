@@ -15,6 +15,7 @@ import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
+import { nextSort } from './report-sort.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
 
@@ -34,7 +35,7 @@ const state = {
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
   months: [], parts: [], products: [], departments: [], sections: [], staff: [], staffNames: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
+  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportQuery:'', reportSort:{key:'product',direction:'asc'}, reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -48,8 +49,8 @@ const quantityWrites=new Set();
 
 function render({ preserveFocus = true } = {}) {
   const focus = document.activeElement;
-  const preserve = preserveFocus && app.contains(focus) && (focus.id === 'search' || focus.dataset?.count);
-  const selector = preserve && (focus.id ? '#search' : `[data-count="${CSS.escape(focus.dataset.count)}"]`);
+  const preserve = preserveFocus && app.contains(focus) && (['search','report-search'].includes(focus.id) || focus.dataset?.count);
+  const selector = preserve && (focus.id ? '#'+CSS.escape(focus.id) : `[data-count="${CSS.escape(focus.dataset.count)}"]`);
   const value = preserve && focus.value;
   const position = preserve && focus.selectionStart;
   const views = { dashboard: view.dashboard, catalogue: view.catalogue, settings: view.settings, reports: view.reports };
@@ -98,7 +99,7 @@ function clearRestaurant() {
   clearPart();
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
-    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportLoading:false,
+    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportQuery:'', reportSort:{key:'product',direction:'asc'}, reportLoading:false,
     archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
@@ -477,6 +478,8 @@ async function handleAction(action, value) {
     case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
     case 'addInvoiceHint': {const form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===value&&!p.archived)||list.children.length>=50)break;let select=[...list.querySelectorAll('select')].find(x=>!x.value);if(!select){const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select');}select.value=value;select.closest('[data-line]')?.querySelector('input')?.focus();break;}
     case 'reportFilter': state.reportFilter=value;render();break;
+    case 'reportSort': {const table=app.querySelector('#report-detail-table'),left=table?.scrollLeft||0;state.reportSort=nextSort(state.reportSort,value);render();const updated=app.querySelector('#report-detail-table');if(updated){updated.scrollLeft=left;updated.querySelector('[data-action="reportSort"][data-value="'+CSS.escape(value)+'"]')?.focus({preventScroll:true});}break;}
+    case 'reportResetFilters': state.reportFilter='all';state.reportCodeFilter='all';state.reportQuery='';state.reportSort={key:'product',direction:'asc'};render();break;
     case 'reportColumnsAll':
     case 'reportColumnsDefault': {const form=dialog.querySelector('form[data-form="reportColumns"]');if(!form)break;const keys=new Set(action==='reportColumnsDefault'?defaultColumns:detailColumns.map(c=>c[0]));for(const box of form.querySelectorAll('input[type=checkbox]'))box.checked=keys.has(box.name.slice(4));break;}
     case 'exportConsumption': exportConsumption();break;
@@ -830,6 +833,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('input', event => {
+  if(event.target.id==='report-search'){state.reportQuery=event.target.value;render();return;}
   if(event.target.id==='spot-search'){const form=spotForm();if(form){delete form.dataset.barcode;refreshSpotPicker({autoSelect:Boolean(event.target.value.trim())});}return;}
   if (event.target.id !== 'search') return;
   state.search = event.target.value;
