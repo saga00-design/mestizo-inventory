@@ -38,6 +38,7 @@ function savedRoute(){try{return JSON.parse(localStorage.getItem(routeKey())||'{
 function saveRoute(){if(!state.user||!state.rid)return;try{localStorage.setItem(routeKey(),JSON.stringify({rid:state.rid,tab:state.tab}));}catch{}}
 const writes = new Map();
 const failedCounts = new Set();
+const quantityWrites=new Set();
 
 function render({ preserveFocus = true } = {}) {
   const focus = document.activeElement;
@@ -385,11 +386,29 @@ async function exportCatalogue(withPhotos=false) {
 async function handleAction(action, value) {
   switch (action) {
     case 'signOut':
-      if (writes.size) { notify('saving'); break; }
+      if (writes.size||quantityWrites.size) { notify('saving'); break; }
       await db.logout();
       break;
     case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
     case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'quantityPlus':
+    case 'quantityMinus': {
+      if(!state.manage||state.tab!=='catalogue'||state.configLoading||state.archived)throw new Error('permission');
+      online();
+      const item=state.products.find(p=>p.id===value&&!p.archived);
+      if(!item)throw new Error('permission');
+      const rid=state.rid,version=restaurantVersion,account=accountVersion,key=rid+'|'+item.id;
+      if(quantityWrites.has(key))return;
+      quantityWrites.add(key);state.quantityWrites=quantityWrites;render();
+      try{
+        const next=await db.adjustCatalogueQuantity(rid,item,action==='quantityPlus'?1:-1);
+        if(version===restaurantVersion&&account===accountVersion){
+          if(next===undefined)state.productBaselines.delete(item.id);else state.productBaselines.set(item.id,next);
+          notify('saved');
+        }
+      }finally{quantityWrites.delete(key);if(version===restaurantVersion&&account===accountVersion)render();}
+      break;
+    }
     case 'resetDrinks': {
       if(!state.profile?.admin||!fbActive())throw new Error('permission');
       online();

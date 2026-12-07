@@ -3,7 +3,8 @@ import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
 import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
-import { isMaster, masterMode, masterKey, masterEdit } from './master-stock.js';
+import { isMaster, masterMode, masterKey, masterEdit, masterLocations } from './master-stock.js';
+import { stepQuantity } from './quick-quantity.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -186,6 +187,33 @@ export function saveProduct(rid, id, fields, baseline) {
   if (baseline !== undefined) batch.set(ref(restaurant(rid, 'baselines', id)), { quantity: baseline, ...stamp() });
   audit(rid, batch, { kind: 'catalogue', target: id });
   return batch.commit();
+}
+// Read the latest server value inside a transaction so simultaneous clicks
+// from different devices cannot overwrite each other's adjustments.
+export async function adjustCatalogueQuantity(rid,item,delta){
+ if(!navigator.onLine)throw new Error('onlineRequired');
+ return runTransaction(db,async tx=>{
+   const productId=item.masterId||item.id;
+   const target=ref(restaurant(rid,'products',productId));
+   const snapshot=await tx.get(target), product=snapshot.data();
+   if(!product||product.archived)throw new Error('permission');
+   let before, next;
+   if(item.masterId){
+     const venue=await tx.get(ref(restaurant(rid)));
+     if(!masterMode(venue.data())||!isMaster(product)||!masterLocations.some(loc=>loc.id===item.section))throw new Error('permission');
+     before=product.locations?.[item.section]?.quantity;
+     next=stepQuantity(before,delta);
+     if(next!==before)tx.update(target,{['locations.'+item.section+'.quantity']:next,...stamp()});
+   }else{
+     if(isMaster(product)||product.section!==item.section)throw new Error('permission');
+     const baseline=ref(restaurant(rid,'baselines',productId));
+     before=(await tx.get(baseline)).data()?.quantity;
+     next=stepQuantity(before,delta);
+     if(next!==before)tx.set(baseline,{quantity:next,...stamp()},{merge:true});
+   }
+   if(next!==before)audit(rid,tx,{kind:'catalogue',target:productId,section:item.section,operation:'adjustQuantity',previousQuantity:before??null,quantity:next,delta});
+   return next;
+ });
 }
 // Called only by the explicit global-administrator Camden replacement action.
 export async function removeCamdenCatalogue(rid, entries) {

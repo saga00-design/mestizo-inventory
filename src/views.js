@@ -3,6 +3,7 @@ import { catalogueGroups } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
 import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage } from './fb-stock.js';
 import { masterMode, masterCount } from './master-stock.js';
+import { MAX_STOCK } from './quick-quantity.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -136,8 +137,13 @@ export function catalogue(s) {
   const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
   const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,page?page.items:products,s.archived);
   const pagination=page&&page.pages>1?`<div class="actions stock-pagination"><button type="button" data-action="cataloguePage" data-value="${page.index-1}" ${page.index===0?'disabled':''}>${text('pagePrevious')}</button><span>${page.start}–${page.end} / ${products.length} · ${text('page')} ${page.index+1}/${page.pages}</span><button type="button" data-action="cataloguePage" data-value="${page.index+1}" ${page.index+1>=page.pages?'disabled':''}>${text('pageNext')}</button></div>`:'';
+  const quantityControls=item=>{
+    const count=s.productBaselines.get(item.id),pending=s.quantityWrites?.has(s.rid+'|'+item.id),disabled=pending||s.configLoading||!navigator.onLine;
+    if(!s.manage||item.archived)return `<p>${text('stockCount')}: <strong>${measure(count)}</strong></p>`;
+    return `<div class="quick-quantity"><span class="quick-label">${text('stockCount')}</span><div class="quantity-stepper" role="group" aria-label="${text('stockCount')}: ${esc(item.name)}"><button type="button" data-action="quantityMinus" data-value="${esc(item.id)}" aria-label="${text('quantityMinus')}: ${esc(item.name)}" ${disabled||count===undefined||count<=0?'disabled':''}>−</button><strong class="quick-value" aria-live="polite">${measure(count)}</strong><button type="button" class="primary" data-action="quantityPlus" data-value="${esc(item.id)}" aria-label="${text('quantityPlus')}: ${esc(item.name)}" ${disabled||count>=MAX_STOCK?'disabled':''}>+</button></div>${pending?`<small class="muted" role="status">${text('saving')}</small>`:''}</div>`;
+  };
   const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
-    <p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>
+    ${quantityControls(item)}
     ${fb?`<p>${text('supplier')}: ${esc(item.supplier||'—')}</p><p>${text('costPrice')}: ${money(item.costPrice)} · ${text('stockValue')}: ${money(valueOf(s.productBaselines.get(item.id),item.costPrice))}</p>`:''}
     ${item.countDate ? `<p class="muted">${esc(item.countDate)}</p>` : ''}
     ${item.notes ? `<p>${text('notes')}: ${esc(item.notes)}</p>` : ''}
