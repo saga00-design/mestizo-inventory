@@ -137,3 +137,6 @@ dialog video { width: 100%; min-height: 120px; background: var(--ink); border-ra
 
 /* Direct stock controls: large touch targets and fixed number position. */
 .quick-quantity{margin:.35rem 0 .75rem}.quick-label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:.3rem}.quantity-stepper{display:grid;grid-template-columns:46px minmax(0,1fr) 46px;align-items:center;max-width:220px;gap:.35rem}.quantity-stepper button{font-size:1.45rem;min-height:46px;padding:.2rem;line-height:1}.quick-value{text-align:center;font-size:1.2rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.quick-quantity small{display:block;margin-top:.2rem}
+
+/* Compact accessible catalogue refresh button. */
+.refresh-icon{display:inline-flex;align-items:center;justify-content:center;width:46px;min-width:46px;min-height:46px;padding:0;flex-shrink:0}.refresh-icon[aria-busy=true] svg{animation:catalogue-refresh-spin 1s linear infinite}@keyframes catalogue-refresh-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.refresh-icon[aria-busy=true] svg{animation:none}}
