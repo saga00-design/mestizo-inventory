@@ -12,3 +12,6 @@ test('separate name and exact barcode lookup',()=>{
  assert.equal(matchesSearch(p,'different','0123456789012'),true);
  assert.equal(barcodeKey('0012345'),'0012345');
 });
+
+import {spotMatches} from '../src/barcode-search.js';
+test('spot count filters name, exact barcode, and explicit location; excludes archived',()=>{const products=[{id:'a',name:'Corona',barcode:'0123456789012',section:'bar-1'},{id:'b',name:'Corona',barcode:'0123456789012',section:'bar-2'},{id:'c',name:'Corona',barcode:'0123456789012',section:'bodega',archived:true},{id:'d',name:'Corona Light',barcode:'2222222222222',section:'bar-1'}];assert.deepEqual(spotMatches(products,{barcode:'123456789012'}).map(p=>p.id),['a','b']);assert.deepEqual(spotMatches(products,{barcode:'123456789012',section:'bar-2'}).map(p=>p.id),['b']);assert.equal(spotMatches(products,{name:'light'}).length,1);assert.equal(spotMatches(products,{barcode:'12345'}).length,0);});

@@ -12,6 +12,7 @@ import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspa
 import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from './fb-stock.js';
 import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
+import { spotMatches } from './barcode-search.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -209,6 +210,31 @@ function showDialog(kind, id = '') {
   const [title, content] = view.dialogContent(state, kind, id);
   dialog.innerHTML = `<div class="heading"><h2>${view.text(title)}</h2>${view.btn('close','close','','quiet')}</div>${content}`;
   if (!dialog.open) dialog.showModal();
+  if(kind==='spot')refreshSpotPicker();
+}
+function spotForm(){return dialog.querySelector('form[data-form="spot"]');}
+function updateSpotSelection(form,previous){
+ const value=form.elements.source.value,item=state.products.find(p=>p.id===value&&!p.archived);
+ const label=form.querySelector('[data-spot-selected]');
+ if(previous!==value)form.elements.quantity.value='';
+ form.dataset.selected=value;
+ label.hidden=!item;
+ label.textContent=item?item.name+' · '+(state.sections.find(p=>p.id===item.section)?.name||item.section)+' · '+item.unit:'';
+}
+function refreshSpotPicker({autoSelect=false}={}){
+ const form=spotForm();if(!form)return;
+ const previous=form.elements.source.value,barcode=form.dataset.barcode||'',name=form.querySelector('#spot-search').value,section=form.elements.spotLocation.value;
+ const rows=spotMatches(state.products,{name,barcode,section}),select=form.elements.source;
+ select.replaceChildren(new Option(t('choose'),''));
+ for(const p of rows)select.add(new Option(p.name+' · '+(state.sections.find(s=>s.id===p.section)?.name||p.section)+' · '+p.unit,p.id));
+ if(rows.some(p=>p.id===previous))select.value=previous;
+ else if(autoSelect&&rows.length===1)select.value=rows[0].id;
+ const status=form.querySelector('[data-spot-status]'),code=form.querySelector('[data-spot-barcode]');
+ status.textContent=rows.length?rows.length+' '+t('spotMatches')+(barcode&&rows.length>1?' · '+t('spotChooseLocation'):''):t(barcode?'spotBarcodeMissing':'noProducts');
+ code.hidden=!barcode;
+ code.replaceChildren();
+ if(barcode){const label=document.createElement('span');label.textContent=t('barcode')+': '+barcode;const button=document.createElement('button');button.type='button';button.dataset.action='clearSpotBarcode';button.className='quiet';button.textContent=t('clearBarcode');code.append(label,button);}
+ updateSpotSelection(form,previous);
 }
 let finishScan=null;
 function stopScan() {
@@ -230,7 +256,7 @@ async function scan(target) {
     <p>${view.text('camera')}</p><video autoplay playsinline muted></video>
     <p data-camera-status role="status" class="muted"></p>
     <div class="manual-barcode"><input id="manual-barcode" type="text" maxlength="100" inputmode="numeric" autocomplete="off" aria-label="${view.text('barcode')}" placeholder="${view.text('barcode')}">${view.btn('useBarcode','useBarcode','','primary')}</div>`;
-  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab;
+  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab,origin=target==='spot'?spotForm():null;
   document.body.append(overlay);
   overlay.addEventListener('cancel', event => { event.preventDefault(); stopScan(); });
   const accept=raw=>{
@@ -240,6 +266,11 @@ async function scan(target) {
     if(target==='product'){
       const input=dialog.querySelector('[name=barcode]');
       if(input)input.value=barcode;
+    }else if(target==='spot'){
+      if(!origin||!dialog.open||spotForm()!==origin)return;
+      origin.dataset.barcode=barcode;origin.querySelector('#spot-search').value='';
+      refreshSpotPicker({autoSelect:true});
+      if(origin.elements.source.value)origin.elements.quantity.focus();else origin.elements.source.focus();
     }else{
       state.search='';state.barcodeSearch=barcode;state.category='';state.cataloguePage=0;
       render({preserveFocus:false});
@@ -529,6 +560,7 @@ async function handleAction(action, value) {
     case 'stopScan': stopScan(); break;
     case 'useBarcode': finishScan?.(document.querySelector('#manual-barcode')?.value); break;
     case 'clearBarcode': state.barcodeSearch='';state.cataloguePage=0;render({preserveFocus:false});break;
+    case 'clearSpotBarcode': {const form=spotForm();if(form){delete form.dataset.barcode;refreshSpotPicker();form.querySelector('#spot-search').focus();}break;}
     case 'scan': await scan(value); break;
     case 'lookup': {
       const form = dialog.querySelector('form');
@@ -774,6 +806,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('input', event => {
+  if(event.target.id==='spot-search'){const form=spotForm();if(form){delete form.dataset.barcode;refreshSpotPicker({autoSelect:Boolean(event.target.value.trim())});}return;}
   if (event.target.id !== 'search') return;
   state.search = event.target.value;
   state.barcodeSearch='';
@@ -783,6 +816,8 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const field = event.target;
   try {
+    if(field.id==='spot-location'){const form=spotForm();if(form)refreshSpotPicker({autoSelect:Boolean(form.dataset.barcode||form.querySelector('#spot-search').value.trim())});return;}
+    if(field.id==='spot-product'){const form=spotForm();if(form)updateSpotSelection(form,form.dataset.selected||'');return;}
     if (field.dataset.count) {
       if (field.value === '' || !field.checkValidity()) {
         field.value = state.counts.get(field.dataset.count)?.quantity ?? '';
