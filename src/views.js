@@ -4,6 +4,7 @@ import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspace
 import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage, stockValues } from './fb-stock.js';
 import { masterMode, masterCount } from './master-stock.js';
 import { MAX_STOCK } from './quick-quantity.js';
+import { matchesSearch } from './barcode-search.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -81,7 +82,7 @@ function countView(s, monthly) {
   const managerReview = s.manage && monthly.status === 'open' && part.status === 'underReview';
   const showCounts = s.manage || (part.assignee === s.user.uid && ['inProgress','recount','submitted','underReview'].includes(part.status));
   const total = part.items.filter(item => s.counts.has(item.id)).length;
-  const items = part.items.filter(item => matches(item, s.search) && (!s.category || s.category === item.category));
+  const items = part.items.filter(item => matches(item, s.search,s.barcodeSearch) && (!s.category || s.category === item.category));
   const staffOpts = opts(s.staff, part.assignee);
   const expected = `<input type="hidden" name="expectedStatus" value="${esc(part.status)}"><input type="hidden" name="expectedRound" value="${esc(part.round)}">`;
   return `${btn('back', 'back', '', 'quiet')}<div class="heading"><div><div class="eyebrow">${esc(part.department)}</div><h1>${esc(part.name)}</h1></div>${badge(part.status)}</div>
@@ -116,14 +117,15 @@ function countView(s, monthly) {
       : `<p><strong>${measure(row?.quantity)}</strong></p>`}
       ${managerReview ? btn('correct', 'correct', item.id, 'quiet') : ''}
       </div></article>`;
-  }).join('')}</div>${items.length ? '' : empty('noProducts')}` : ''}`;
+  }).join('')}</div>${items.length ? '' : empty(s.barcodeSearch?'barcodeNotFound':'noProducts')}` : ''}`;
 }
-export const matches = (item, search) => `${item.name} ${item.barcode || ''}`.toLocaleLowerCase().includes(search.toLocaleLowerCase());
+export const matches = matchesSearch;
 function filters(s, list, scanner) {
   const categories = [...new Set(list.map(item => item.category).filter(Boolean))].sort();
-  return `<div class="filters"><input id="search" type="search" aria-label="${text('search')}" placeholder="${text('search')}" value="${esc(s.search)}">
-    <select id="category" aria-label="${text('category')}"><option value="">${text('all')}</option>${opts(categories.map(id => ({ id, name:id })), s.category)}</select>
-    ${scanner ? btn('scan', 'scan', 'search') : ''}</div>`;
+  return `<div class="filters barcode-filters"><input id="search" type="search" aria-label="${text('searchName')}" placeholder="${text('searchName')}" value="${esc(s.search)}">
+    ${scanner?`<button type="button" class="barcode-scan" data-action="scan" data-value="search"><svg aria-hidden="true" focusable="false" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>${text('scan')}</button>`:''}
+    <select id="category" aria-label="${text('category')}"><option value="">${text('all')}</option>${opts(categories.map(id => ({ id, name:id })), s.category)}</select></div>
+    ${s.barcodeSearch?`<div class="scanned-barcode" role="status"><span>${text('barcode')}: <strong>${esc(s.barcodeSearch)}</strong></span>${btn('clearBarcode','clearBarcode','','quiet')}</div>`:''}`;
 }
 const money=value=>typeof value==='number'?esc(new Intl.NumberFormat(language(),{style:'currency',currency:'GBP'}).format(value)):'—';
 export function catalogue(s) {
@@ -135,7 +137,7 @@ export function catalogue(s) {
   const showValue=value=>valuation?.duplicate||totals.duplicates?'—':money(value);
   const locationNav=fb&&!s.archived?`<div class="stock-value-bar"><nav class="location-tabs value-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}><span>${esc(part.name)}</span><strong>${showValue(valuation.byLocation.get(part.id))}</strong></button>`).join('')}</nav><div class="grand-stock-value" role="status"><span>${text('totalStockValue')}</span><strong>${showValue(valuation.total)}</strong></div></div>`:'';
   const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected));
-  const products = list.filter(item => matches(item,s.search) && (!s.category || item.category === s.category));
+  const products = list.filter(item => matches(item,s.search,s.barcodeSearch) && (!s.category || item.category === s.category));
   const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
   const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,page?page.items:products,s.archived);
   const pagination=page&&page.pages>1?`<div class="actions stock-pagination"><button type="button" data-action="cataloguePage" data-value="${page.index-1}" ${page.index===0?'disabled':''}>${text('pagePrevious')}</button><span>${page.start}–${page.end} / ${products.length} · ${text('page')} ${page.index+1}/${page.pages}</span><button type="button" data-action="cataloguePage" data-value="${page.index+1}" ${page.index+1>=page.pages?'disabled':''}>${text('pageNext')}</button></div>`:'';
@@ -154,11 +156,11 @@ export function catalogue(s) {
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${master?masterCount(s.products):fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(master?'masterProducts':fb?'stockItems':'products')}</p>`
     + (fb&&totals.duplicates?`<p class="duplicate-warning" role="status">${totals.records} ${text('savedRecords')} · ${totals.duplicates} ${text('extraRecords')}. ${text('duplicateWarning')}</p>`:'')
-    + `<div class="actions">${`<button type="button" class="refresh-icon" data-action="refreshCatalogue" aria-label="${text('refreshCatalogue')}" title="${text('refreshCatalogue')}" ${s.configLoading?'disabled aria-busy="true"':''}><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,false)}`
+    + `<div class="actions">${`<button type="button" class="refresh-icon" data-action="refreshCatalogue" aria-label="${text('refreshCatalogue')}" title="${text('refreshCatalogue')}" ${s.configLoading?'disabled aria-busy="true"':''}><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,true)}`
     + (fb&&!s.archived?`<p class="muted">${text('knownValueOnly')}</p>`:'')
     + `<div id="catalogue-results">${pagination}`
-    + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty('noProducts')}</section>`;}).join('')+pagination+'</div>'
-    + (products.length?'':empty('noProducts'));
+    + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty(s.barcodeSearch?'barcodeNotFound':'noProducts')}</section>`;}).join('')+pagination+'</div>'
+    + (products.length?'':empty(s.barcodeSearch?'barcodeNotFound':'noProducts'));
 }
 export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);

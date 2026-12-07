@@ -28,7 +28,7 @@ const state = {
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
   months: [], parts: [], products: [], departments: [], sections: [], staff: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', search: '', category: '', archived: false,
+  report: null, reportMonth: '', search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -75,7 +75,7 @@ function showError(error) {
       : error?.message;
   notify(key && t(key) !== key ? key : 'error');
 }
-function clearFilters() { Object.assign(state, { search: '', category: '', cataloguePage:0 }); }
+function clearFilters() { Object.assign(state, { search: '', barcodeSearch:'', category: '', cataloguePage:0 }); }
 function clearPart() {
   stopPart?.();
   stopPart = null;
@@ -85,6 +85,7 @@ function clearPart() {
   clearFilters();
 }
 function clearRestaurant() {
+  stopScan();
   restaurantVersion++;
   stopMonths?.();
   stopSections?.();
@@ -208,37 +209,56 @@ function showDialog(kind, id = '') {
   dialog.innerHTML = `<div class="heading"><h2>${view.text(title)}</h2>${view.btn('close','close','','quiet')}</div>${content}`;
   if (!dialog.open) dialog.showModal();
 }
+let finishScan=null;
 function stopScan() {
+  const overlay=document.querySelector('#scanner');
+  finishScan=null;
   scanControls?.stop();
   scanControls = null;
-  document.querySelector('#scanner')?.remove();
+  const video=overlay?.querySelector('video');
+  video?.srcObject?.getTracks?.().forEach(track=>track.stop());
+  if(video)video.srcObject=null;
+  if(overlay?.open)overlay.close();
+  overlay?.remove();
 }
 async function scan(target) {
   stopScan();
   const overlay = document.createElement('dialog');
   overlay.id = 'scanner';
   overlay.innerHTML = `<div class="heading"><h2>${view.text('scan')}</h2>${view.btn('close','stopScan','','quiet')}</div>
-    <p>${view.text('camera')}</p><video autoplay playsinline muted></video>`;
+    <p>${view.text('camera')}</p><video autoplay playsinline muted></video>
+    <p data-camera-status role="status" class="muted"></p>
+    <div class="manual-barcode"><input id="manual-barcode" type="text" maxlength="100" inputmode="numeric" autocomplete="off" aria-label="${view.text('barcode')}" placeholder="${view.text('barcode')}">${view.btn('useBarcode','useBarcode','','primary')}</div>`;
+  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab;
   document.body.append(overlay);
   overlay.addEventListener('cancel', event => { event.preventDefault(); stopScan(); });
+  const accept=raw=>{
+    const barcode=String(raw??'').trim();
+    if(!barcode||barcode.length>100||!overlay.isConnected||version!==restaurantVersion||account!==accountVersion||part!==state.part?.id||tab!==state.tab)return;
+    stopScan();
+    if(target==='product'){
+      const input=dialog.querySelector('[name=barcode]');
+      if(input)input.value=barcode;
+    }else{
+      state.search='';state.barcodeSearch=barcode;state.category='';state.cataloguePage=0;
+      render({preserveFocus:false});
+    }
+  };
+  finishScan=accept;
+  overlay.querySelector('#manual-barcode').addEventListener('keydown',event=>{
+    if(event.key==='Enter'){event.preventDefault();accept(event.target.value);}
+  });
   overlay.showModal();
   try {
-    const controls = await scanVideo(overlay.querySelector('video'), barcode => {
-      stopScan();
-      if (target === 'product') {
-        const input = dialog.querySelector('[name=barcode]');
-        if (input) input.value = barcode;
-      } else {
-        state.search = barcode;
-        state.category = '';
-        render();
-      }
-    });
-    if (overlay.isConnected) scanControls = controls;
+    const controls=await scanVideo(overlay.querySelector('video'),accept);
+    if(overlay.isConnected)scanControls=controls;
     else controls.stop();
   } catch {
-    stopScan();
-    notify('scanError');
+    if(overlay.isConnected){
+      overlay.querySelector('[data-camera-status]').textContent=t('scanError');
+      overlay.querySelector('video').hidden=true;
+      overlay.querySelector('#manual-barcode').focus();
+    }
   }
 }
 
@@ -486,6 +506,8 @@ async function handleAction(action, value) {
     case 'back': clearPart(); render(); break;
     case 'close': dialog.close(); break;
     case 'stopScan': stopScan(); break;
+    case 'useBarcode': finishScan?.(document.querySelector('#manual-barcode')?.value); break;
+    case 'clearBarcode': state.barcodeSearch='';state.cataloguePage=0;render({preserveFocus:false});break;
     case 'scan': await scan(value); break;
     case 'lookup': {
       const form = dialog.querySelector('form');
@@ -738,6 +760,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('input', event => {
   if (event.target.id !== 'search') return;
   state.search = event.target.value;
+  state.barcodeSearch='';
   state.cataloguePage=0;
   render();
 });

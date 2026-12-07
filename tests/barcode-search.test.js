@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {matchesSearch,barcodeKey} from '../src/barcode-search.js';
+test('separate name and exact barcode lookup',()=>{
+ const p={name:'Corona Extra',barcode:'0123456789012'};
+ assert.equal(matchesSearch(p,'corona'),true);
+ assert.equal(matchesSearch(p,'012345'),false);
+ assert.equal(matchesSearch(p,'','0123456789012'),true);
+ assert.equal(matchesSearch(p,'','123456789012'),true);
+ assert.equal(matchesSearch(p,'','012345'),false);
+ assert.equal(matchesSearch({name:'0123456789012'},'','0123456789012'),false);
+ assert.equal(matchesSearch(p,'different','0123456789012'),true);
+ assert.equal(barcodeKey('0012345'),'0012345');
+});
