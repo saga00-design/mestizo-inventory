@@ -11,6 +11,7 @@ import { preferredRestaurant } from './catalogue-display.js';
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
 import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from './fb-stock.js';
 import { masterMode, masterId, projectStock } from './master-stock.js';
+import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -28,7 +29,7 @@ const state = {
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
   months: [], parts: [], products: [], departments: [], sections: [], staff: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', search: '', barcodeSearch:'', category: '', archived: false,
+  report: null, reportMonth: '', reportFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -92,7 +93,7 @@ function clearRestaurant() {
   clearPart();
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
-    departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '',
+    departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportLoading:false,
     archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
@@ -295,10 +296,11 @@ async function transition(action, changes = {}) {
   online();
   const { rid, month, part } = state;
   if (!part) throw new Error('staleSection');
-  if (action === 'submit') {
+  if (action === 'submit' || action === 'approve') {
     const keys = part.items.map(item => countKey(item.id));
     if (keys.some(key => failedCounts.has(key))) throw new Error('countConflict');
     await Promise.all(keys.map(key => writes.get(key)?.committed));
+    const saved=await db.getCountsConfirmed(rid,month,part.id,part.round);const ids=new Set(saved.map(r=>r.id));if(part.items.some(i=>!ids.has(i.id)))throw Error('countMissing');
   }
   await db.transition(rid, month, part.id, action, {
     expectedStatus: part.status, expectedRound: part.round, ...changes,
@@ -308,10 +310,10 @@ async function transition(action, changes = {}) {
 
 async function computeReport(month) {
   const rid = state.rid;
-  const [previous, parts, valuation] = await Promise.all([
+  const [previous, parts, valuation, ledger] = await Promise.all([
     db.previousCounts(rid,month),
     db.listSessionSections(rid,month),
-    fbActive()?db.listSessionValuation(rid,month):Promise.resolve([]),
+    fbActive()?db.listSessionValuation(rid,month):Promise.resolve([]),db.listLedger(rid,month),
   ]);
   const baselines = new Map(previous.baselines.map(item => [item.id,item.quantity]));
   const rows = [];
@@ -325,7 +327,7 @@ async function computeReport(month) {
     map.set(key,row);
   };
   const snapshots = await Promise.all(parts.map(async part => ({
-    part, counts: new Map((await db.getCounts(rid,month,part.id,part.round)).map(row => [row.id,row.quantity])),
+    part, counts: new Map((await db.getCountsConfirmed(rid,month,part.id,part.round)).map(row => [row.id,row])),
   })));
   for (const { part, counts } of snapshots) {
     add(departmentStats,part.department,part.department,counts.size,part.items.length);
@@ -333,9 +335,9 @@ async function computeReport(month) {
     add(employeeStats,part.assignee,name,counts.size,part.items.length);
     for (const item of part.items) {
       const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
-      const current = counts.get(item.id);
+      const counted=counts.get(item.id),current=counted?.quantity;
       const privateData=valuation.find(v=>v.id===part.id),costPrice=privateData?.prices?.[item.id];
-      rows.push({ section: part.name, department: part.department, id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status,
+      rows.push({ section: part.name, department: part.department, id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?state.staff.find(s=>s.id===counted.updatedBy)?.name||counted.updatedBy:'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
         ...(fbActive()?{supplier:privateData?.suppliers?.[item.id],costPrice,stockValue:valueOf(old,costPrice),nextValue:valueOf(current,costPrice)}:{}),
         current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
     }
@@ -345,7 +347,20 @@ async function computeReport(month) {
     rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', name: product.name,
       id:product.id, unit: product.unit, barcode: product.barcode, category:product.category, location:product.location, notes:product.notes, photo:product.photo, countDate:product.countDate, month, status:'not in session', missing: true });
   }
-  return { month, prior: previous.month, rows, departments: [...departmentStats.values()], employees: [...employeeStats.values()] };
+  const openingVerified=previous.month===priorMonth(month);return {month,prior:previous.month,...reconcile(rows,ledger,openingVerified),progress:progressOf(rows),openingVerified,ledger:ledger.sort((a,b)=>b.date.localeCompare(a.date)),departments:[...departmentStats.values()],employees:[...employeeStats.values()]};
+}
+let reportRequest=0;
+async function refreshReport(month=state.reportMonth||state.month||state.defaultMonth){
+ if(!state.manage||!validMonth(month))return;
+ online();const version=restaurantVersion,account=accountVersion,request=++reportRequest;
+ state.reportMonth=month;state.reportLoading=true;state.report=null;render();
+ try{const report=await computeReport(month);if(version===restaurantVersion&&account===accountVersion&&request===reportRequest)state.report=report;}
+ finally{if(version===restaurantVersion&&account===accountVersion&&request===reportRequest){state.reportLoading=false;render();}}
+}
+function exportConsumption(){
+ const r=state.report;if(!state.manage||!r)throw Error('permission');
+ const fields=['section','name','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','consumption','wasted','broken','unclassified','status'];
+ download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...r.rows.map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
 }
 async function showActivity() {
   const rows = (await db.listRestaurant(state.rid, 'audit')).sort((a,b) => (b.at?.seconds || 0) - (a.at?.seconds || 0));
@@ -409,8 +424,14 @@ async function handleAction(action, value) {
       if (writes.size||quantityWrites.size) { notify('saving'); break; }
       await db.logout();
       break;
-    case 'tab': clearPart(); state.tab = value; saveRoute(); render(); break;
-    case 'refreshCatalogue': await refreshConfiguration(); break;
+    case 'tab': clearPart(); state.tab = value; saveRoute(); render();if(value==='reports')await refreshReport();break;
+    case 'refreshCatalogue': {await refreshConfiguration();if(state.manage){await refreshReport(state.month||state.defaultMonth);if(state.report){const p=state.report.progress;notice.textContent=t('notCounted')+': '+p.missing+' · '+t('zeroConfirmed')+': '+p.zero+' · '+t('notPlanned')+': '+p.notPlanned;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true;},7000);}}break;}
+    case 'refreshReport': await refreshReport();break;
+    case 'reportFilter': state.reportFilter=value;render();break;
+    case 'exportConsumption': exportConsumption();break;
+    case 'addInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list&&list.children.length<50){list.insertAdjacentHTML('beforeend',view.invoiceLine(state,Number(list.dataset.next||1)));list.dataset.next=String(Number(list.dataset.next||1)+1);}break;}
+    case 'removeInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list?.children.length>1)list.querySelector('[data-line="'+CSS.escape(value)+'"]')?.remove();break;}
+    case 'confirmZero': {if(!state.part||state.part.assignee!==state.user.uid||!['inProgress','recount'].includes(state.part.status)||!state.part.items.some(i=>i.id===value))throw Error('permission');await saveCount(value,0);break;}
     case 'quantityPlus':
     case 'quantityMinus': {
       if(!state.manage||state.tab!=='catalogue'||state.configLoading||state.archived)throw new Error('permission');
@@ -711,15 +732,10 @@ async function handleForm(kind, values) {
       if(!finished)return;
       break;
     }
-    case 'report': {
-      const version = restaurantVersion;
-      const report = await computeReport(values.month);
-      if (version === restaurantVersion) {
-        Object.assign(state, { report, reportMonth: values.month });
-        render();
-      }
-      return;
-    }
+    case 'invoice':
+    case 'movement':
+    case 'spot': {if(!state.manage)throw Error('permission');const entry=ledgerEntry(values,state.products),version=restaurantVersion,account=accountVersion;if(!confirm(t('ledgerConfirm')))return;await db.saveLedger(rid,entry.id||db.newId(),entry.fields);if(version!==restaurantVersion||account!==accountVersion)return;if(dialog.open)dialog.close();notify('saved');await refreshReport(entry.fields.month);return;}
+    case 'report': {state.reportFilter='all';await refreshReport(values.month);return;}
     default: return;
   }
   if (dialog.open) dialog.close();

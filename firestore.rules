@@ -57,7 +57,8 @@ service cloud.firestore {
     }
     function managerTransition(rid, sid, section, old, next) {
       return manager(rid) && (
-        (old.status == 'notStarted' && next.status == 'notStarted' && next.round == old.round && eligible(rid, next.assignee) && next.reason == old.reason)
+        (old.status == 'notStarted' && (old.assignee == '' || old.assignee == uid()) && next.status == 'inProgress' && next.assignee == uid() && next.round == old.round && next.reason == old.reason)
+        || (old.status == 'notStarted' && next.status == 'notStarted' && next.round == old.round && eligible(rid, next.assignee) && next.reason == old.reason)
         || (old.status in ['submitted', 'underReview'] && next.status == 'underReview'
           && next.assignee == old.assignee && next.round == old.round && next.reason == old.reason)
         || (old.status in ['inProgress', 'submitted', 'underReview', 'recount'] && next.status == 'recount'
@@ -159,12 +160,13 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','assignee','round','reason','event','updatedAt','updatedBy'])
             && sectionEvent(rid,sid,section,request.resource.data)
             && (employeeTransition(rid,resource.data,request.resource.data)
+              || (manager(rid) && resource.data.assignee == uid() && working(resource.data) && request.resource.data.status == 'submitted' && request.resource.data.assignee == uid() && request.resource.data.round == resource.data.round && request.resource.data.reason == resource.data.reason)
               || managerTransition(rid,sid,section,resource.data,request.resource.data));
 
           match /rounds/{round}/counts/{product} {
             function sectionData() { return get(sectionPath(rid,sid,section)).data; }
             function ownRound(s) {
-              return member(rid) && isOpen(rid,sid) && s.assignee == uid()
+              return (member(rid) || manager(rid)) && isOpen(rid,sid) && s.assignee == uid()
                 && s.round == round && s.status in ['inProgress','recount','submitted','underReview'];
             }
             function countEvent(next) {
@@ -187,6 +189,20 @@ service cloud.firestore {
                 || (manager(rid) && sectionData().status == 'underReview' && validReason(request.resource.data.reason)));
           }
         }
+      }
+      match /stockLedger/{id} {
+        allow read: if manager(rid);
+        allow create: if manager(rid) && stamped(request.resource.data)
+          && request.resource.data.keys().hasOnly(['kind','date','month','supplier','invoiceNumber','note','lines','net','updatedAt','updatedBy'])
+          && request.resource.data.kind in ['purchase','return','transfer','waste','breakage','spot']
+          && request.resource.data.month is string && request.resource.data.month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+          && request.resource.data.date is string && request.resource.data.date.matches(request.resource.data.month + '-[0-9]{2}')
+          && request.resource.data.supplier is string && request.resource.data.supplier.size() <= 120
+          && request.resource.data.invoiceNumber is string && request.resource.data.invoiceNumber.size() <= 120
+          && request.resource.data.note is string && request.resource.data.note.size() <= 1000
+          && request.resource.data.lines is list && request.resource.data.lines.size() > 0 && request.resource.data.lines.size() <= 50
+          && request.resource.data.net is number && request.resource.data.net >= 0
+          && (request.resource.data.kind == 'spot' || !exists(sessionPath(rid,request.resource.data.month)) || isOpen(rid,request.resource.data.month));
       }
       match /audit/{event} {
         allow read: if manager(rid);

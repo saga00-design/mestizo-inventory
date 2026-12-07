@@ -5,6 +5,7 @@ import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
 import { isMaster, masterMode, masterKey, masterEdit, masterLocations, masterReadiness } from './master-stock.js';
 import { stepQuantity } from './quick-quantity.js';
+import { validMonth } from './stock-ledger.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -96,6 +97,21 @@ export async function listRestaurantConfirmed(rid,name){
 }
 export const listSessionSections = (rid, month) => read(session(rid, month, 'sections'));
 export const listSessionValuation = (rid, month) => read(session(rid,month,'baselines'));
+export const getCountsConfirmed=(rid,month,id,round)=>getDocsFromServer(group(count(rid,month,id,round))).then(s=>s.docs.map(unpack));
+export const listLedger=(rid,month)=>getDocsFromServer(query(group(restaurant(rid,'stockLedger')),where('month','==',month))).then(s=>s.docs.map(unpack));
+export async function saveLedger(rid,id,fields){
+ if(!validMonth(fields.month)||fields.date.slice(0,7)!==fields.month)throw Error('ledgerInvalid');
+ await runTransaction(db,async tx=>{
+ const root=await tx.get(ref(restaurant(rid))),monthly=await tx.get(ref(session(rid,fields.month))),target=ref(restaurant(rid,'stockLedger',id)),old=await tx.get(target);
+ if(!root.exists())throw Error('permission');
+ if(fields.kind!=='spot'&&monthly.data()?.status==='finalised')throw Error('ledgerClosed');
+ if(old.exists())throw Error('invoiceDuplicate');
+ const keys=[...new Set(fields.lines.map(l=>l.masterId||l.productId))],docs=await Promise.all(keys.map(k=>tx.get(ref(restaurant(rid,'products',k))))),items=new Map(docs.map(s=>[s.id,s.data()]));
+ for(const l of fields.lines){const item=items.get(l.masterId||l.productId);if(!item||item.archived||item.unit!==l.unit||item.name!==l.name)throw Error('ledgerInvalid');if(l.masterId){if(!isMaster(item)||!masterLocations.some(s=>s.id===l.section)||l.productId!==l.section+'~'+l.masterId)throw Error('ledgerInvalid');}else if(isMaster(item)||item.section!==l.section)throw Error('ledgerInvalid');}
+ tx.set(target,{...fields,...stamp()});audit(rid,tx,{kind:'catalogue',target:id,operation:'stockLedger',session:fields.month,reason:fields.kind});
+ });
+}
+
 export const watchSessions = (rid, manage, callback, error) =>
   watch(restaurant(rid, 'sessions'), manage ? [] : [where('status', '==', 'open')], callback, error);
 export function watchSections(rid, month, manage, callback, error) {
@@ -481,7 +497,7 @@ export function finalise(rid, month) {
   return batch.commit();
 }
 export async function backup(rid) {
-  const names = ['departments','sections','products','baselines','staff','sessions','audit'];
+  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger'];
   const result = Object.fromEntries(await Promise.all(names.map(async name => [name, await listRestaurant(rid, name)])));
   result.sessions = await Promise.all(result.sessions.map(async monthly => ({
     ...monthly,
