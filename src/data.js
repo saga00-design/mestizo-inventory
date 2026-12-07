@@ -3,7 +3,7 @@ import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
 import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
-import { isMaster, masterMode, masterKey, masterEdit, masterLocations } from './master-stock.js';
+import { isMaster, masterMode, masterKey, masterEdit, masterLocations, masterReadiness } from './master-stock.js';
 import { stepQuantity } from './quick-quantity.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
@@ -327,6 +327,32 @@ export async function resetDrinksCatalogue(rid,plan,progress=()=>{},shouldStop=(
  return {archived,skipped};
 }
 // The clean master catalogue stores exactly one document per drink.
+// Upgrade only a compatible F&B workspace. No record is deleted or replaced.
+export async function prepareMasterWorkspace(rid){
+ if(!navigator.onLine)throw new Error('onlineRequired');
+ const venue=await getDocFromServer(ref(restaurant(rid)));
+ if(!isFB(venue.data()))throw new Error('inventoryAccess');
+ const [products,sections,sessions]=await Promise.all(['products','sections','sessions'].map(group=>listRestaurantConfirmed(rid,group)));
+ const check=masterReadiness(products,sections,sessions);
+ if(check.open)throw new Error('duplicateOpenSession');
+ if(check.legacy)throw new Error('masterLegacyRecords: '+check.legacy);
+ if(check.conflicts.length)throw new Error('masterSectionConflict: '+check.conflicts.join(', '));
+ if(!masterMode(venue.data())){
+   await runTransaction(db,async tx=>{
+     const root=ref(restaurant(rid));
+     const [current,admin]=await Promise.all([tx.get(root),tx.get(ref(['admins',actor()]))]);
+     if(!isFB(current.data())||!admin.exists())throw new Error('masterUpgradeAdmin');
+     if(!masterMode(current.data())){
+       tx.update(root,{stockModel:'master-v1',...stamp()});
+       audit(rid,tx,{kind:'configuration',entity:'restaurant',target:rid,operation:'enableMasterStock'});
+     }
+   });
+ }
+ await ensureDrinkSections(rid);
+ const confirmed=await listRestaurantConfirmed(rid,'sections');
+ if(!masterLocations.every(loc=>confirmed.some(s=>s.id===loc.id&&!s.archived&&s.department==='beverage')))throw new Error('masterSectionConflict');
+ return {products:products.filter(isMaster).length};
+}
 async function verifyMaster(rid){
  const venue=await getDocFromServer(ref(restaurant(rid)));
  if(!isFB(venue.data())||!masterMode(venue.data()))throw new Error('masterWorkspaceRequired');
@@ -336,7 +362,9 @@ async function verifyMaster(rid){
 export async function importMasterProducts(rid,rows,progress=()=>{},shouldStop=()=>false){
  await verifyMaster(rid);
  const existing=await listRestaurantConfirmed(rid,'products');
- if(existing.some(p=>!isMaster(p)&&['bar-1','bar-2','bodega-esquina'].includes(p.section)))throw new Error('masterWorkspaceRequired');
+ const readiness=masterReadiness(existing,await listRestaurantConfirmed(rid,'sections'),[]);
+ if(readiness.legacy)throw new Error('masterLegacyRecords: '+readiness.legacy);
+ if(readiness.conflicts.length)throw new Error('masterSectionConflict: '+readiness.conflicts.join(', '));
  const byName=new Set(existing.filter(isMaster).map(p=>masterKey(p.name)));
  let added=0,skipped=0;
  for(let i=0;i<rows.length;i+=20){

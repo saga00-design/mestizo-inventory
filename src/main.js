@@ -626,19 +626,26 @@ async function handleForm(kind, values) {
       break;
     }
     case 'import': {
-      if(masterActive()){
-        let rows;try{rows=await parseMasterFile(values.sheet);}catch{throw new Error('masterImportInvalid');}
-        if(!confirm(t('masterImportConfirm')+' ('+rows.length+')'))return;
+      if(fbActive()){
         const status=dialog.querySelector('[data-import-status]'),progress=dialog.querySelector('[data-import-progress]');
+        let rows;try{rows=await parseMasterFile(values.sheet);}catch{status.textContent=t('masterImportInvalid');return;}
+        if(!confirm(t('masterImportConfirm')+' ('+rows.length+')'))return;
         const version=restaurantVersion,account=accountVersion;
         progress.hidden=false;progress.max=rows.length;progress.value=0;status.textContent=t('importPreparing');
         try{
-          await db.ensureDrinkSections(rid);
+          await db.prepareMasterWorkspace(rid);
+          const profile=await db.loadProfile(state.user);
+          if(version!==restaurantVersion||account!==accountVersion||!dialog.open)return;
+          state.profile=profile;
           const result=await db.importMasterProducts(rid,rows,(added,skipped,done,total)=>{progress.value=done;status.textContent=done+'/'+total+' · '+t('importSkipped')+' '+skipped;},()=>version!==restaurantVersion||account!==accountVersion||!dialog.open);
-          status.textContent=t('importFinished')+' '+(result.added+result.skipped)+'/'+rows.length;
+          const confirmed=await db.listRestaurantConfirmed(rid,'products');
+          const names=new Set(confirmed.filter(p=>p.stockModel==='master-v1'&&!p.archived).map(p=>p.name.trim().normalize('NFKC').toLowerCase()));
+          const visible=rows.filter(r=>names.has(r.fields.name.trim().normalize('NFKC').toLowerCase())).length;
+          progress.value=visible;
+          status.textContent=t(visible===rows.length?'masterVerified':'masterIncomplete')+' '+visible+'/'+rows.length+' · '+t('importSkipped')+' '+result.skipped;
           if(version===restaurantVersion){state.locationFilter='';await refreshConfiguration();}
-        }catch(error){status.textContent=t('importPartial')+' '+(error.code||error.message);if(version===restaurantVersion)await refreshConfiguration().catch(()=>{});return;}
-        break;
+          return; // Keep the result visible; close explicitly after verification.
+        }catch(error){const detail=String(error.message||error.code||'unknown');const [key,...rest]=detail.split(': ');status.textContent=t('importPartial')+' '+(t(key)!==key?t(key)+(rest.length?' ('+rest.join(': ')+')':''):error.code||detail);if(version===restaurantVersion)await refreshConfiguration().catch(()=>{});return;}
       }
       let rows;
       const fb=fbActive();

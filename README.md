@@ -145,3 +145,5 @@ New F&B workspaces have stockModel master-v1. Import the master CSV, one product
 
 ### Quick catalogue quantities
 Managers can use −/+ on active catalogue cards to adjust the saved starting stock by one online, without opening Edit. A transaction reads the latest quantity and writes only the baseline or the master drink's selected location quantity, with an audit event. Unknown quantities remain blank unless the user deliberately adds one; quantities cannot go below zero or above the existing maximum. Existing monthly snapshots, item details, photos and original count dates are unchanged. The controls are disabled while an adjustment is saving.
+
+Master importer v2 is the F&B import dialog even if the workspace was created by an old release. A compatible empty workspace is upgraded by the signed-in administrator, without deleting any data. Legacy drinks (including archived records), conflicting section identities and open counts block the import with an explicit reason. Import keeps the result visible and verifies active master product names using a server read. The equipment importer is unchanged.

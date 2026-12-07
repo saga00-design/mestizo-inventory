@@ -214,7 +214,7 @@ export function dialogContent(s, kind, id) {
       + field('role',`<select name="role">${opts(['employee','manager'].map(id=>({id,name:t(id)})),person?.role)}</select>`)
       + `<div class="actions">${submit()}${id ? btn('remove','removeStaff',id) : ''}</div>`)];
   }
-  if (kind === 'import' && masterMode(s.profile.restaurants.find(r=>r.id===s.rid))) return ['import',form(kind,`<p>${text('masterImportHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx"><progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p>${submit('import')}`)];
+  if (kind === 'import' && isFB(s.profile.restaurants.find(r=>r.id===s.rid))) return ['import',form(kind,`<p>${text('masterImportHelp')}</p><p class="muted">${text('masterImportVersion')}</p><input name="sheet" required type="file" accept=".csv,.xlsx"><progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p>${submit('import')}`)];
   if (kind === 'import') return ['import', form(kind, `<p>${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbImportHelp':'importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
     ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
     ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<label><input type="checkbox" name="resume" checked> ${text('importResume')}</label>`:''}

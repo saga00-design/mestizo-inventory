@@ -18,3 +18,14 @@ test('227 documents yield 681 independent location views, not 681 documents',()=
  const edit=masterEdit(raw[0],{name:'New name',photo:'shared'},'bar-2',5,20,'New supplier');
  assert.equal(edit.locations['bar-1'].quantity,0);assert.equal(edit.locations['bar-2'].quantity,5);assert.equal(edit.photo,'shared');
 });
+
+import {masterReadiness} from '../src/master-stock.js';
+test('empty legacy workspace can upgrade; old drinks, location conflicts and open counts block',()=>{
+ const sections=[...masterLocations,{id:'food',name:'Food',department:'food'}];
+ assert.deepEqual(masterReadiness([],sections,[]),{legacy:0,conflicts:[],open:false});
+ assert.equal(masterReadiness([{id:'f',section:'food'}],sections,[]).legacy,0);
+ assert.equal(masterReadiness([{id:'old',section:'bar-1',archived:true}],sections,[]).legacy,1);
+ assert.equal(masterReadiness([{id:'new',stockModel:'master-v1'}],sections,[]).legacy,0);
+ assert.deepEqual(masterReadiness([], [{id:'old',name:'Bar 1',department:'beverage'}],[]).conflicts,['Bar 1']);
+ assert.equal(masterReadiness([],sections,[{status:'open'}]).open,true);
+});

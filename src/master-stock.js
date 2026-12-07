@@ -58,3 +58,11 @@ export function masterEdit(old,fields,section,quantity,cost,supplier){
  locations[section]=loc;
  return {...fields,stockModel:'master-v1',locations};
 }
+
+// Never silently mix the old per-location drinks ledger with the master catalogue.
+export function masterReadiness(products,sections,sessions){
+ const food=new Set(sections.filter(s=>s.department==='food'&&!s.archived).map(s=>s.id));
+ const legacy=products.filter(p=>!isMaster(p)&&!food.has(p.section));
+ const conflicts=masterLocations.filter(loc=>sections.some(s=>(s.id===loc.id&&(s.archived||s.department!=='beverage'||String(s.name||'').trim().toLowerCase()!==loc.name.toLowerCase()))||(s.id!==loc.id&&!s.archived&&String(s.name||'').trim().toLowerCase()===loc.name.toLowerCase())));
+ return {legacy:legacy.length,conflicts:conflicts.map(s=>s.name),open:sessions.some(s=>s.status==='open')};
+}
