@@ -14,6 +14,7 @@ import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from 
 import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
+import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns } from './report-columns.js';
 
 // Strip referral tracking without a navigation or losing the current session.
 if(location.origin==='https://mestizo-inventory.web.app' && location.pathname==='/'){
@@ -129,6 +130,7 @@ function openRestaurant(rid) {
   const restaurant = state.profile.restaurants.find(item => item.id === rid);
   if (!restaurant) { render(); return; }
   state.rid = rid;
+  state.reportColumns=loadColumns(localStorage,state.user?.uid,rid);
   state.manage = state.profile.admin || restaurant.role === 'manager';
   const saved=savedRoute();
   state.tab=state.manage ? (saved.rid===rid&&['dashboard','catalogue','reports','settings'].includes(saved.tab)?saved.tab:'catalogue'):'dashboard';
@@ -473,6 +475,8 @@ async function handleAction(action, value) {
     case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
     case 'addInvoiceHint': {const form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===value&&!p.archived)||list.children.length>=50)break;let select=[...list.querySelectorAll('select')].find(x=>!x.value);if(!select){const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select');}select.value=value;select.closest('[data-line]')?.querySelector('input')?.focus();break;}
     case 'reportFilter': state.reportFilter=value;render();break;
+    case 'reportColumnsAll':
+    case 'reportColumnsDefault': {const form=dialog.querySelector('form[data-form="reportColumns"]');if(!form)break;const keys=new Set(action==='reportColumnsDefault'?defaultColumns:detailColumns.map(c=>c[0]));for(const box of form.querySelectorAll('input[type=checkbox]'))box.checked=keys.has(box.name.slice(4));break;}
     case 'exportConsumption': exportConsumption();break;
     case 'addInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list&&list.children.length<50){list.insertAdjacentHTML('beforeend',view.invoiceLine(state,Number(list.dataset.next||1)));list.dataset.next=String(Number(list.dataset.next||1)+1);}break;}
     case 'removeInvoiceLine': {const list=dialog.querySelector('[data-invoice-lines]');if(list?.children.length>1)list.querySelector('[data-line="'+CSS.escape(value)+'"]')?.remove();break;}
@@ -783,6 +787,7 @@ async function handleForm(kind, values) {
     case 'invoice':
     case 'movement':
     case 'spot': {if(!state.manage)throw Error('permission');const entry=ledgerEntry(values,state.products),version=restaurantVersion,account=accountVersion;if(!confirm(t('ledgerConfirm')))return;await db.saveLedger(rid,entry.id||db.newId(),entry.fields);if(version!==restaurantVersion||account!==accountVersion)return;if(dialog.open)dialog.close();notify('saved');await refreshReport(entry.fields.month);return;}
+    case 'reportColumns': {if(!state.manage)return;state.reportColumns=saveColumns(localStorage,state.user?.uid,state.rid,detailColumns.map(c=>c[0]).filter(k=>values['col_'+k]));dialog.close();render();return;}
     case 'report': {state.reportFilter='all';await refreshReport(values.month);return;}
     default: return;
   }

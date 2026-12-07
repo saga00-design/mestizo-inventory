@@ -5,6 +5,7 @@ import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage, stockV
 import { masterMode, masterCount } from './master-stock.js';
 import { MAX_STOCK } from './quick-quantity.js';
 import { matchesSearch } from './barcode-search.js';
+import { columns as detailColumns, normalize as normalizeColumns } from './report-columns.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -189,6 +190,8 @@ export function reports(s){
  const top=heading('reports',btn('refreshCatalogue','refreshReport','','quiet'))+`<p class="inventory-label">${text(fb?'fbStock':'equipmentStock')}</p><div class="actions">${btn('invoice','invoice','','primary')}${btn('movement','movement')}${btn('spot','spot')}${btn('parLevel','parLevel')}${fb?btn('monthlyGP','monthlyGP'):''}${btn('backup','backup')}${btn('activity','activity')}</div>${form('report',`<div class="inline">${field('month',input('month',s.reportMonth||s.month||s.defaultMonth,'type="month" required'))}${submit('load')}</div>`)}`;
  if(!r)return top+(s.reportLoading?empty('loading'):empty('noSessions'));
  const p=r.progress,rows=r.rows.filter(x=>filter==='all'||x.countStatus===filter),qty=v=>v===undefined?'—':measure(v);
+ const visible=new Set(normalizeColumns(s.reportColumns)),cols=detailColumns.filter(c=>visible.has(c[0]));
+ const cell=(row,[key,prop])=>key==='countState'?'<td class="'+(row.countStatus==='notCounted'?'missed':row.countStatus==='zeroConfirmed'?'zero':row.countStatus==='notPlanned'?'muted':'done')+'">'+text(row.countStatus)+'</td>':'<td>'+(typeof row[prop]==='number'?qty(row[prop]):esc(row[prop]??'—'))+'</td>';
  const cards=items=>`<div class="report-metrics">${items.map(([k,v])=>`<div class="card panel"><small>${text(k)}</small><strong class="${k==='notCounted'?'missed':k==='zeroConfirmed'?'zero':''}">${esc(v)}</strong></div>`).join('')}</div>`;
  const table=(keys,body)=>`<div class="table-wrap"><table><thead><tr>${keys.map(k=>`<th>${text(k)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
  return top+`<div class="heading"><h2>${monthName(r.month)}</h2><div class="actions">${btn('exportCsv','exportCsv')}${btn('exportExcel','exportReportExcel','','primary')}${btn('exportConsumption','exportConsumption')}</div></div>`
@@ -202,13 +205,18 @@ export function reports(s){
  +`<div class="heading"><h2>${text('supplierAnalysis')}</h2>${btn('load','supplierAnalysis')}</div><p class="muted">${text('priceHelp')}</p>`
  +(r.supplierPrices?table(['supplier','product','unit','quantity','latestPrice','priorPrice','priceChange','averagePrice','invoiceNumber'],r.supplierPrices.map(x=>`<tr><td>${esc(x.supplier)}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td>${measure(x.quantity)}</td><td>${money(x.price)}</td><td>${money(x.previous)}</td><td>${x.change===undefined?'—':esc(x.change.toFixed(2)+'%')}</td><td>${money(x.average)}</td><td>${esc(x.invoice)} · ${esc(x.date)}</td></tr>`).join(''))+(r.supplierPrices.length?'':empty('noLedger')):'')
  +`<p class="muted">${text('consumptionHelp')}</p>${r.openingVerified?'':`<p class="missed">${text('openingNotVerified')}</p>`}${r.unmatched?`<p class="missed">${text('unmatchedLedger')}: ${r.unmatched}</p>`:''}
- <h2>${text('countDetail')}</h2><div class="actions">${['all','countConfirmed','notCounted','zeroConfirmed','notPlanned'].map(k=>btn(k,'reportFilter',k,filter===k?'primary':'')).join('')}</div>`
- +table(['section','product','unit','countState','previous','purchase','return','transferIn','transferOut','quantity','consumption','waste','breakage','unclassified','employee','countTime'],rows.map(x=>`<tr><td>${esc(x.section)}</td><td>${esc(x.name)}</td><td>${esc(x.unit)}</td><td class="${x.countStatus==='notCounted'?'missed':x.countStatus==='zeroConfirmed'?'zero':'done'}">${text(x.countStatus)}</td>${['previous','purchased','returned','inbound','outbound','current','consumption','wasted','broken','unclassified'].map(k=>`<td>${qty(x[k])}</td>`).join('')}<td>${esc(x.countedBy||'—')}</td><td>${esc(x.countDate||'—')}</td></tr>`).join(''))
+ <div class="heading"><h2>${text('countDetail')}</h2><button type="button" data-action="reportColumns">${text('reportColumns')} · ${cols.length}/${detailColumns.length}</button></div><div class="actions">${['all','countConfirmed','notCounted','zeroConfirmed','notPlanned'].map(k=>btn(k,'reportFilter',k,filter===k?'primary':'')).join('')}</div>`
+ +table(cols.map(c=>c[0]),rows.map(row=>'<tr>'+cols.map(c=>cell(row,c)).join('')+'</tr>').join(''))
  +`<h2>${text('ledgerHistory')}</h2>${r.ledger.length?r.ledger.map(e=>`<details class="card panel"><summary>${esc(e.date)} · ${text(e.kind)} · ${esc(e.supplier||e.note||'')} ${esc(e.invoiceNumber)} ${['purchase','return'].includes(e.kind)?money(e.net):''}</summary><p>${esc(e.note)} · ${esc(s.staff.find(x=>x.id===e.updatedBy)?.name||e.updatedBy||'')}</p><ul class="plain">${e.lines.map(l=>`<li>${esc(l.name)} · ${esc(s.sections.find(x=>x.id===l.section)?.name||l.section)} · ${measure(l.quantity)} ${esc(l.unit)} ${l.cost===undefined?'':money(l.cost)}</li>`).join('')}</ul></details>`).join(''):empty('noLedger')}`
  +`<div class="cards">${[['department',r.departments],['employee',r.employees]].map(([label,items])=>`<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${items.map(x=>`<li><span>${esc(x.label)}</span><strong>${x.done}/${x.total} · ${x.percent}%</strong></li>`).join('')}</ul></section>`).join('')}</div>`;
 }
 
 export function dialogContent(s, kind, id) {
+ if(kind==='reportColumns'){
+ const selected=new Set(normalizeColumns(s.reportColumns));
+ const boxes=detailColumns.map(([key])=>'<label><input type="checkbox" name="col_'+key+'" '+(selected.has(key)?'checked ':'')+(key==='product'?'disabled':'')+'><span>'+text(key)+'</span></label>').join('');
+ return ['reportColumns',form(kind,'<p>'+text('reportColumnsHelp')+'</p><div class="actions">'+btn('reportColumnsAll','reportColumnsAll')+btn('reportColumnsDefault','reportColumnsDefault')+'</div><div class="report-column-options">'+boxes+'</div>'+submit('reportColumnsApply'))];
+ }
  const d=new Date(),today=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  const date=field('deliveryDate',input('date',today,'type="date" required')),note=field('notes',input('note','','maxlength="1000"'));
  if(kind==='invoice')return ['invoice',form(kind,`<p>${text('invoiceHelp')}</p><details class="card panel"><summary>${text('invoiceScan')}</summary><p>${text('invoiceScanHelp')}</p>${field('invoiceScan','<input name="invoiceImage" type="file" accept="image/*">')}${btn('scanInvoiceImage','scanInvoiceImage')}<p data-invoice-scan-status role="status"></p>${field('invoiceText','<textarea name="invoiceText" rows="7" maxlength="50000"></textarea>')}${field('location',`<select name="invoiceLocation"><option value="">${text('all')}</option>${opts(s.sections,'')}</select>`)}${btn('invoiceHints','invoiceHints')}<div data-invoice-hints></div></details>${field('countState',`<select name="kind"><option value="purchase">${text('purchase')}</option><option value="return">${text('return')}</option></select>`)}${field('supplier',input('supplier','','maxlength="120" required'))}${field('invoiceNumber',input('invoiceNumber','','maxlength="120" required'))}${date}<div data-invoice-lines data-next="1">${invoiceLine(s,0)}</div>${btn('addLine','addInvoiceLine')}${note}${submit('approveLedger')}`)];
