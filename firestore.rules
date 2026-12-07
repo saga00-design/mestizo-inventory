@@ -89,6 +89,12 @@ service cloud.firestore {
     match /restaurants/{rid} {
       allow get: if admin() || member(rid);
       allow list, create, update: if admin();
+      match /staffNames/{person} {
+        allow read: if manager(rid);
+        allow create, update: if admin() && stamped(request.resource.data)
+          && request.resource.data.keys().hasOnly(['name','updatedAt','updatedBy'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80;
+      }
       match /staff/{person} {
         allow read: if manager(rid);
         allow create, update: if admin() && request.resource.data.keys().hasOnly(['name','role'])

@@ -6,6 +6,7 @@ import { masterMode, masterCount } from './master-stock.js';
 import { MAX_STOCK } from './quick-quantity.js';
 import { matchesSearch } from './barcode-search.js';
 import { columns as detailColumns, normalize as normalizeColumns } from './report-columns.js';
+import { displayName, countScope } from './report-staff.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -165,6 +166,8 @@ export function catalogue(s) {
     + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty(s.barcodeSearch?'barcodeNotFound':'noProducts')}</section>`;}).join('')+pagination+'</div>'
     + (products.length?'':empty(s.barcodeSearch?'barcodeNotFound':'noProducts'));
 }
+const staffDisplay=(s,uid)=>displayName(uid,s.staff,s.staffNames,t('staffNameMissing'),t('available'));
+const nameAction=(s,uid)=>s.profile.admin&&uid?btn('setStaffName','staffDisplayName',uid,'quiet'):'';
 export function settings(s) {
   const current = s.profile.restaurants.find(item => item.id === s.rid);
   return heading('settings', s.profile.admin && !isFB(current) ? btn('edit','editRestaurant',s.rid) : '') + (s.profile.admin && !isFB(current) ? `<div class="actions">${btn('camdenImport','camdenImport','','quiet')}</div>` : '')
@@ -179,7 +182,7 @@ export function settings(s) {
     <section class="card panel"><h2>${text('staff')}</h2><ul class="plain">${s.staff.map(person =>
       `<li><span>${esc(person.name)} · ${text(person.role)}</span>${s.profile.admin ? btn('edit','editStaff',person.id,'quiet') : ''}</li>`).join('')}</ul>
       ${s.profile.admin ? btn('staff','editStaff','','primary') : ''}</section>
-    </div><p class="muted">${esc(current?.name)}</p>`;
+    </div>${s.profile.admin?`<section class="card panel"><h2>${text('reportNames')}</h2><p>${text('reportNamesHelp')}</p><ul class="plain">${[...new Set([s.user.uid,...s.staff.map(p=>p.id),...(s.staffNames||[]).map(p=>p.id),...(s.report?.rows||[]).flatMap(r=>[r.assignee,r.countedById]).filter(Boolean)])].map(uid=>`<li><span>${esc(staffDisplay(s,uid))}${uid===s.user.uid?' · '+text('yours'):''}</span>${nameAction(s,uid)}</li>`).join('')}</ul>${btn('setStaffName','staffDisplayName','','primary')}</section>`:''}<p class="muted">${esc(current?.name)}</p>`;
 }
 export function invoiceHintRows(s,hints){return hints.length?hints.map(h=>`<div class="invoice-hint"><p>${esc(h.line)}</p>${h.ids.map(id=>{const p=s.products.find(x=>x.id===id);return p?`<button type="button" data-action="addInvoiceHint" data-value="${esc(id)}">${esc(p.name)} · ${esc(s.sections.find(x=>x.id===p.section)?.name||p.section)} +</button>`:'';}).join('')}</div>`).join(''):empty('invoiceNoHints');}
 function ledgerOptions(s){return s.products.filter(p=>!p.archived&&p.section).sort((a,b)=>a.name.localeCompare(b.name)||a.section.localeCompare(b.section)).map(p=>({id:p.id,name:p.name+' · '+(s.sections.find(x=>x.id===p.section)?.name||p.section)+' · '+p.unit}));}
@@ -189,12 +192,13 @@ export function reports(s){
  const r=s.report,fb=isFB(s.profile.restaurants.find(v=>v.id===s.rid)),filter=s.reportFilter||'all';
  const top=heading('reports',btn('refreshCatalogue','refreshReport','','quiet'))+`<p class="inventory-label">${text(fb?'fbStock':'equipmentStock')}</p><div class="actions">${btn('invoice','invoice','','primary')}${btn('movement','movement')}${btn('spot','spot')}${btn('parLevel','parLevel')}${fb?btn('monthlyGP','monthlyGP'):''}${btn('backup','backup')}${btn('activity','activity')}</div>${form('report',`<div class="inline">${field('month',input('month',s.reportMonth||s.month||s.defaultMonth,'type="month" required'))}${submit('load')}</div>`)}`;
  if(!r)return top+(s.reportLoading?empty('loading'):empty('noSessions'));
- const p=r.progress,rows=r.rows.filter(x=>filter==='all'||x.countStatus===filter),qty=v=>v===undefined?'—':measure(v);
+ const departments=[...new Set(r.rows.map(x=>x.department).filter(Boolean))].sort(),department=departments.includes(s.reportDepartment)?s.reportDepartment:'',scope=countScope(r.rows,department),p=scope.progress,rows=scope.rows.filter(x=>filter==='all'||x.countStatus===filter),qty=v=>v===undefined?'—':measure(v);
  const visible=new Set(normalizeColumns(s.reportColumns)),cols=detailColumns.filter(c=>visible.has(c[0]));
- const cell=(row,[key,prop])=>key==='countState'?'<td class="'+(row.countStatus==='notCounted'?'missed':row.countStatus==='zeroConfirmed'?'zero':row.countStatus==='notPlanned'?'muted':'done')+'">'+text(row.countStatus)+'</td>':'<td>'+(typeof row[prop]==='number'?qty(row[prop]):esc(row[prop]??'—'))+'</td>';
+ const cell=(row,[key,prop])=>key==='countState'?'<td class="'+(row.countStatus==='notCounted'?'missed':row.countStatus==='zeroConfirmed'?'zero':row.countStatus==='notPlanned'?'muted':'done')+'">'+text(row.countStatus)+'</td>':'<td>'+(typeof row[prop]==='number'?qty(row[prop]):esc(key==='employee'&&row.countedById?staffDisplay(s,row.countedById):(row[prop]||'—')))+'</td>';
  const cards=items=>`<div class="report-metrics">${items.map(([k,v])=>`<div class="card panel"><small>${text(k)}</small><strong class="${k==='notCounted'?'missed':k==='zeroConfirmed'?'zero':''}">${esc(v)}</strong></div>`).join('')}</div>`;
  const table=(keys,body)=>`<div class="table-wrap"><table><thead><tr>${keys.map(k=>`<th>${text(k)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
  return top+`<div class="heading"><h2>${monthName(r.month)}</h2><div class="actions">${btn('exportCsv','exportCsv')}${btn('exportExcel','exportReportExcel','','primary')}${btn('exportConsumption','exportConsumption')}</div></div>`
+ +`<div class="report-department-filter">${field('department',`<select id="report-department"><option value="">${text('allDepartments')}</option>${opts(departments.map(id=>({id,name:id})),department)}</select>`)}<p class="muted">${text('departmentFilterHelp')}</p></div>`
  +cards([['totalToCount',p.total],['counted',p.counted],['notCounted',p.missing],['zeroConfirmed',p.zero],['notPlanned',p.notPlanned],['completion',p.percent+'%']])
  +`<progress max="100" value="${p.percent}"></progress>`+(p.total?'':empty('noSessions'))
  +table(['section','counted','notCounted','zeroConfirmed'],p.sections.map(l=>`<tr><td>${esc(l.name)}</td><td>${l.counted}/${l.total}</td><td class="missed">${l.missing}</td><td>${l.zero}</td></tr>`).join(''))
@@ -207,11 +211,13 @@ export function reports(s){
  +`<p class="muted">${text('consumptionHelp')}</p>${r.openingVerified?'':`<p class="missed">${text('openingNotVerified')}</p>`}${r.unmatched?`<p class="missed">${text('unmatchedLedger')}: ${r.unmatched}</p>`:''}
  <div class="heading"><h2>${text('countDetail')}</h2><button type="button" data-action="reportColumns">${text('reportColumns')} · ${cols.length}/${detailColumns.length}</button></div><div class="actions">${['all','countConfirmed','notCounted','zeroConfirmed','notPlanned'].map(k=>btn(k,'reportFilter',k,filter===k?'primary':'')).join('')}</div>`
  +table(cols.map(c=>c[0]),rows.map(row=>'<tr>'+cols.map(c=>cell(row,c)).join('')+'</tr>').join(''))
- +`<h2>${text('ledgerHistory')}</h2>${r.ledger.length?r.ledger.map(e=>`<details class="card panel"><summary>${esc(e.date)} · ${text(e.kind)} · ${esc(e.supplier||e.note||'')} ${esc(e.invoiceNumber)} ${['purchase','return'].includes(e.kind)?money(e.net):''}</summary><p>${esc(e.note)} · ${esc(s.staff.find(x=>x.id===e.updatedBy)?.name||e.updatedBy||'')}</p><ul class="plain">${e.lines.map(l=>`<li>${esc(l.name)} · ${esc(s.sections.find(x=>x.id===l.section)?.name||l.section)} · ${measure(l.quantity)} ${esc(l.unit)} ${l.cost===undefined?'':money(l.cost)}</li>`).join('')}</ul></details>`).join(''):empty('noLedger')}`
- +`<div class="cards">${[['department',r.departments],['employee',r.employees]].map(([label,items])=>`<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${items.map(x=>`<li><span>${esc(x.label)}</span><strong>${x.done}/${x.total} · ${x.percent}%</strong></li>`).join('')}</ul></section>`).join('')}</div>`;
+ +`<h2>${text('ledgerHistory')}</h2>${r.ledger.length?r.ledger.map(e=>`<details class="card panel"><summary>${esc(e.date)} · ${text(e.kind)} · ${esc(e.supplier||e.note||'')} ${esc(e.invoiceNumber)} ${['purchase','return'].includes(e.kind)?money(e.net):''}</summary><p>${esc(e.note)} · ${esc(staffDisplay(s,e.updatedBy))}</p><ul class="plain">${e.lines.map(l=>`<li>${esc(l.name)} · ${esc(s.sections.find(x=>x.id===l.section)?.name||l.section)} · ${measure(l.quantity)} ${esc(l.unit)} ${l.cost===undefined?'':money(l.cost)}</li>`).join('')}</ul></details>`).join(''):empty('noLedger')}`
+ +`<div class="cards">${[['department',scope.departments],['employee',scope.employees]].map(([label,items])=>`<section class="card panel"><h2>${text(label)}</h2><ul class="plain">${items.map(x=>`<li><span>${esc(label==='employee'?staffDisplay(s,x.key):x.key||text('available'))}${label==='employee'&&x.key&&staffDisplay(s,x.key)===t('staffNameMissing')?nameAction(s,x.key):''}</span><strong>${x.done}/${x.total} · ${x.percent}%</strong></li>`).join('')}</ul></section>`).join('')}</div>`;
 }
 
 export function dialogContent(s, kind, id) {
+ if(kind==='staffDisplayName')return ['setStaffName',form(kind,`<p>${text('reportNamesHelp')}</p>${field('staffUid',input('uid',id,'required maxlength="128" '+(id?'readonly':'')))}${field('staffName',input('name',s.staffNames?.find(p=>p.id===id)?.name||s.staff.find(p=>p.id===id)?.name||'','required maxlength="80"'))}${submit('save')}`)];
+
  if(kind==='reportColumns'){
  const selected=new Set(normalizeColumns(s.reportColumns));
  const boxes=detailColumns.map(([key])=>'<label><input type="checkbox" name="col_'+key+'" '+(selected.has(key)?'checked ':'')+(key==='product'?'disabled':'')+'><span>'+text(key)+'</span></label>').join('');

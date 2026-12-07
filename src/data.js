@@ -189,6 +189,13 @@ export async function ensureDrinkSections(rid){
  if(changed){audit(rid,batch,{kind:'configuration',entity:'sections',target:'drinks'});await batch.commit();}
  return (await listRestaurantConfirmed(rid,'sections')).filter(s=>!s.archived);
 }
+export async function saveStaffName(rid,uid,name){
+ if(!uid||uid.includes('/')||uid.length>128||!name.trim()||name.length>80)throw Error('analysisInvalid');
+ const batch=writeBatch(db);
+ batch.set(ref(restaurant(rid,'staffNames',uid)),{name:name.trim(),...stamp()});
+ audit(rid,batch,{kind:'configuration',entity:'staffName',target:uid});
+ await batch.commit();
+}
 export function saveStaff(rid, uid, name, role) {
   const batch = writeBatch(db);
   const membership = ref(['users', uid, 'restaurants', rid]);
@@ -196,6 +203,7 @@ export function saveStaff(rid, uid, name, role) {
   if (role) {
     batch.set(membership, { role });
     batch.set(staff, { name, role });
+    batch.set(ref(restaurant(rid,'staffNames',uid)),{name,...stamp()});
   } else {
     batch.delete(membership);
     batch.delete(staff);
@@ -509,7 +517,7 @@ export function finalise(rid, month) {
   return batch.commit();
 }
 export async function backup(rid) {
-  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger','parLevels','monthlyGP'];
+  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger','parLevels','monthlyGP','staffNames'];
   const result = Object.fromEntries(await Promise.all(names.map(async name => [name, await listRestaurant(rid, name)])));
   result.sessions = await Promise.all(result.sessions.map(async monthly => ({
     ...monthly,

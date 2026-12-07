@@ -14,6 +14,7 @@ import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from 
 import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
+import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns } from './report-columns.js';
 
 // Strip referral tracking without a navigation or losing the current session.
@@ -30,9 +31,9 @@ const state = {
   user: null, profile: null, loading: db.configured,
   rid: '', manage: false, tab: 'dashboard', month: '', part: null, pending: false,
   defaultMonth: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2,'0')}`,
-  months: [], parts: [], products: [], departments: [], sections: [], staff: [],
+  months: [], parts: [], products: [], departments: [], sections: [], staff: [], staffNames: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
-  report: null, reportMonth: '', reportFilter:'all', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
+  report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
   configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
@@ -96,7 +97,7 @@ function clearRestaurant() {
   clearPart();
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
-    departments: [], sections: [], staff: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportLoading:false,
+    departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportLoading:false,
     archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
   });
 }
@@ -108,14 +109,14 @@ async function refreshConfiguration() {
   const version = restaurantVersion, request = ++configVersion;
   state.configLoading=true; state.configError='';
   render();
-  const groups = ['departments','sections','staff','products','baselines'];
+  const groups = ['departments','sections','staff','products','baselines','staffNames'];
   try {
-    const [departments, sections, staff, products, baselines] = await Promise.all(groups.map(name =>
+    const [departments, sections, staff, products, baselines, staffNames] = await Promise.all(groups.map(name =>
       db.listRestaurantConfirmed(rid,name).catch(error=>{throw Object.assign(new Error(name),{code:error.code||'unknown'});})));
     if(version!==restaurantVersion||request!==configVersion)return;
     const projected=projectStock(products,baselines,sections);
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
-      staff,products:projected.products,productBaselines:projected.quantities,configVerified:true});
+      staff,staffNames,products:projected.products,productBaselines:projected.quantities,configVerified:true});
     if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
@@ -367,20 +368,20 @@ async function computeReport(month) {
   })));
   for (const { part, counts } of snapshots) {
     add(departmentStats,part.department,part.department,counts.size,part.items.length);
-    const name = state.staff.find(employee => employee.id === part.assignee)?.name || part.assignee || t('available');
+    const name = displayName(part.assignee,state.staff,state.staffNames,t('staffNameMissing'),t('available'));
     add(employeeStats,part.assignee,name,counts.size,part.items.length);
     for (const item of part.items) {
       const old = previous.bySection[part.id]?.[item.id] ?? baselines.get(item.id);
       const counted=counts.get(item.id),current=counted?.quantity;
       const privateData=valuation.find(v=>v.id===part.id),costPrice=privateData?.prices?.[item.id];
-      rows.push({ section: part.name, department: part.department, id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?state.staff.find(s=>s.id===counted.updatedBy)?.name||counted.updatedBy:'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
+      rows.push({ section: part.name, department: part.department, assignee:part.assignee||'', countedById:counted?.updatedBy||'', id:item.id, name: item.name, unit: item.unit, barcode: item.barcode, category:item.category, location:item.location, notes:item.notes, photo:item.photo, month, status:part.status, countedBy:counted?.updatedBy?displayName(counted.updatedBy,state.staff,state.staffNames,t('staffNameMissing')):'', countDate:counted?.updatedAt?.toDate?.().toISOString()||'',
         ...(fbActive()?{supplier:privateData?.suppliers?.[item.id],costPrice,stockValue:valueOf(old,costPrice),nextValue:valueOf(current,costPrice)}:{}),
         current, previous: old, difference: current === undefined || old === undefined ? undefined : current - old });
     }
   }
   const planned = new Set(parts.flatMap(part => part.items.map(item => item.id)));
   for (const product of state.products.filter(product => !product.archived && !planned.has(product.id))) {
-    rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', name: product.name,
+    rows.push({ section: state.sections.find(part => part.id === product.section)?.name || '', department:state.departments.find(d=>d.id===state.sections.find(p=>p.id===product.section)?.department)?.name||'', name: product.name,
       id:product.id, unit: product.unit, barcode: product.barcode, category:product.category, location:product.location, notes:product.notes, photo:product.photo, countDate:product.countDate, month, status:'not in session', missing: true });
   }
   const openingVerified=previous.month===priorMonth(month),result=reconcile(rows,ledger,openingVerified),observations=new Map();
@@ -413,7 +414,7 @@ async function showActivity() {
     <ul class="plain activity">${rows.slice(0,150).map(row => `<li><div><strong>${view.text(label[row.kind] || 'activity')}</strong>
     <div>${view.esc([row.session,row.section,row.product,row.quantity,row.reason]
       .filter(value => value !== undefined && value !== '').join(' · '))}</div>
-    <small>${view.esc(state.staff.find(person => person.id === row.actor)?.name || row.actor)}</small></div>
+    <small>${view.esc(displayName(row.actor,state.staff,state.staffNames,t('staffNameMissing')))}</small></div>
     <time>${view.esc(row.at?.toDate().toLocaleString(language()))}</time></li>`).join('')}</ul>`;
   dialog.showModal();
 }
@@ -665,6 +666,7 @@ async function handleForm(kind, values) {
     }
     case 'editDepartment': await db.saveConfig(rid,'departments',values.id || db.newId(),{ name:required(values.name) }); break;
     case 'editSection': await db.saveConfig(rid,'sections',values.id || db.newId(),{ name:required(values.name), department:values.department }); break;
+    case 'staffDisplayName': {if(!state.profile.admin)throw Error('permission');await db.saveStaffName(rid,required(values.uid),required(values.name));if(rid===state.rid){dialog.close();await refreshConfiguration();if(state.report)await refreshReport(state.reportMonth);}return;}
     case 'editStaff': await db.saveStaff(rid,required(values.uid),required(values.name),values.role); break;
     case 'editProduct': {
       const old = state.products.find(item => item.id === values.id);
@@ -848,6 +850,7 @@ document.addEventListener('change', async event => {
       return;
     }
     switch (field.id) {
+      case 'report-department': state.reportDepartment=field.value;render();return;
       case 'language':
         setLanguage(field.value);
         render();
