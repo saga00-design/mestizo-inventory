@@ -18,6 +18,7 @@ import { attachCodes, codeFilters } from './report-codes.js';
 import { nextSort } from './report-sort.js';
 import {readMappings,lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
 import {matchVisual,usablePhoto} from './visual-match.js';
+import {openCamera,closeCamera} from './photo-camera.js';
 import { countStep } from './quick-quantity.js';
 import { displayName } from './report-staff.js';
 import { columns as detailColumns, defaults as defaultColumns, loadColumns, saveColumns, discrepancy } from './report-columns.js';
@@ -95,6 +96,7 @@ function clearPart() {
   clearFilters();
 }
 function clearRestaurant() {
+  closeCamera();
   closeVisual();
   stopScan();
   restaurantVersion++;
@@ -217,6 +219,7 @@ function selectPart(part) {
 }
 
 function showDialog(kind, id = '') {
+  closeCamera();
   const [title, content] = view.dialogContent(state, kind, id);
   dialog.innerHTML = `<div class="heading"><h2>${view.text(title)}</h2>${view.btn('close','close','','quiet')}</div>${content}`;
   if (!dialog.open) dialog.showModal();
@@ -260,7 +263,7 @@ function refreshSpotPicker({autoSelect=false}={}){
  updateSpotSelection(form,previous);
 }
 let visualOverlay=null;
-function closeVisual(){if(visualOverlay){const d=visualOverlay;visualOverlay=null;if(d.open)d.close();d.remove();}}
+function closeVisual(){closeCamera();if(visualOverlay){const d=visualOverlay;visualOverlay=null;if(d.open)d.close();d.remove();}}
 function openReportPhoto(id){
  const row=state.report?.rows.find(r=>r.id===id);if(!state.manage||!row)return;
  const product=state.products.find(p=>p.id===id&&!p.archived),photo=product?product.photo:row.photo;if(!usablePhoto(photo))return;
@@ -277,20 +280,27 @@ function openVisual(target){
  products=products.filter(p=>!p.archived&&usablePhoto(p.photo));
  if(!products.length){notify('visualNoPhotos');return;}
  closeVisual();stopScan();const d=document.createElement('dialog');visualOverlay=d;d.className='visual-scanner';
- d.innerHTML='<div class="heading"><h2>'+view.text('visualScan')+'</h2>'+view.btn('close','closeVisual','','quiet')+'</div><p>'+view.text('visualHelp')+'</p><label class="field"><span>'+view.text('visualCapture')+'</span><input type="file" accept="image/*" capture="environment" data-visual-file></label><label class="field"><span>'+view.text('visualUpload')+'</span><input type="file" accept="image/*" data-visual-file></label><p role="status" data-visual-status></p><div data-visual-results></div>';
+ d.innerHTML='<div class="heading"><h2>'+view.text('visualScan')+'</h2>'+view.btn('close','closeVisual','','quiet')+'</div><p>'+view.text('visualHelp')+'</p><button type="button" class="primary" data-visual-camera>'+view.text('visualCapture')+'</button><label class="field"><span>'+view.text('galleryPhoto')+'</span><input type="file" accept="image/*" data-visual-file></label><p role="status" data-visual-status></p><div data-visual-results></div>';
  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab;let request=0;
  const valid=()=>visualOverlay===d&&d.isConnected&&version===restaurantVersion&&account===accountVersion&&part===state.part?.id&&tab===state.tab&&(!form||form.isConnected&&dialog.open);
  d.addEventListener('cancel',e=>{e.preventDefault();closeVisual();});
- d.addEventListener('change',async e=>{if(!e.target.matches('[data-visual-file]'))return;const file=e.target.files?.[0];if(!file)return;const run=++request,status=d.querySelector('[data-visual-status]'),results=d.querySelector('[data-visual-results]');results.replaceChildren();status.textContent=t('loading');
+ const compare=async file=>{if(!file||!valid())return;const run=++request,status=d.querySelector('[data-visual-status]'),results=d.querySelector('[data-visual-results]');results.replaceChildren();status.textContent=t('loading');
  try{const matches=await matchVisual(file,products,(n,total)=>{if(valid()&&run===request)status.textContent=t('loading')+' '+n+'/'+total;},()=>!valid()||run!==request);if(!valid()||run!==request)return;
  status.textContent=t(matches.length?'visualReview':'visualNoPhotos');
  for(const group of matches){const card=document.createElement('div');card.className='visual-match-row';const image=document.createElement('img');image.src=group.photo;image.alt='';card.append(image);const content=document.createElement('div'),title=document.createElement('strong');title.textContent=group.name;content.append(title);
  for(const item of group.items){const button=document.createElement('button');button.type='button';button.textContent=(state.sections.find(s=>s.id===item.section)?.name||item.location||item.name);button.addEventListener('click',()=>{if(!valid()||run!==request)return;closeVisual();if(target==='spot'){delete form.dataset.barcode;form.elements.spotLocation.value=item.section;form.querySelector('#spot-search').value=item.name;refreshSpotPicker();const before=form.elements.source.value;form.elements.source.value=item.id;updateSpotSelection(form,before);form.elements.quantity.focus();}else if(target.startsWith('invoice:')){const i=target.split(':')[1],select=form.elements['product_'+i];if(select){select.value=item.id;invoiceLineState(select.closest('[data-line]'));form.elements['qty_'+i].focus();}}else{state.search='';state.barcodeSearch='';state.visualProductId=item.id;state.category='';state.cataloguePage=0;render({preserveFocus:false});}});content.append(button);}
  card.append(content);results.append(card);}
  }catch{if(valid()&&run===request)status.textContent=t('visualScanError');}
- });
+ };
+ d.addEventListener('change',e=>{if(e.target.matches('[data-visual-file]'))compare(e.target.files?.[0]);});
+ d.querySelector('[data-visual-camera]').addEventListener('click',()=>openCamera(t,compare));
  document.body.append(d);d.showModal();
 }
+const capturedFiles=new WeakMap();
+function photoFile(field){return field&&(capturedFiles.get(field)||field.files?.[0]);}
+function previewSelectedPhoto(field,file){const form=field.form,preview=form?.querySelector('[data-photo-preview="'+CSS.escape(field.name)+'"]'),status=form?.querySelector('[data-photo-selected="'+CSS.escape(field.name)+'"]');if(status)status.textContent=file?file.name:'';if(!preview)return;preview.hidden=!file;if(file){const url=URL.createObjectURL(file);preview.onload=preview.onerror=()=>URL.revokeObjectURL(url);preview.src=url;}else preview.removeAttribute('src');}
+function takeFormPhoto(name){const form=dialog.querySelector('form[data-form]'),field=form?.elements[name];if(!state.manage||!dialog.open||!field||field.type!=='file'||!['photo','label','invoiceImage'].includes(name))return;const version=restaurantVersion,account=accountVersion;openCamera(t,file=>{if(!dialog.open||!field.isConnected||version!==restaurantVersion||account!==accountVersion)return;field.value='';capturedFiles.set(field,file);previewSelectedPhoto(field,file);if(name==='label')readLabelIntoForm(field,file).catch(showError);});}
+async function readLabelIntoForm(field,file){notify('loading');const form=field.form,label=await readLabel(file);if(!label)throw Error('ocrError');if(dialog.open&&dialog.contains(form)&&photoFile(field)===file){form.elements.name.value=label;notify('saved');}}
 let finishScan=null;
 function stopScan() {
   const overlay=document.querySelector('#scanner');
@@ -524,7 +534,7 @@ async function handleAction(action, value) {
     case 'refreshCatalogue': {await refreshConfiguration();if(state.manage){await refreshReport(state.month||state.defaultMonth);if(state.report){const p=state.report.progress;notice.textContent=t('notCounted')+': '+p.missing+' · '+t('zeroConfirmed')+': '+p.zero+' · '+t('notPlanned')+': '+p.notPlanned;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true;},7000);}}break;}
     case 'refreshReport': await refreshReport();break;
     case 'supplierAnalysis': {const report=state.report;if(!state.manage||!report)break;const version=restaurantVersion,request=reportRequest;const older=await db.listLedger(state.rid,priorMonth(report.month));if(version===restaurantVersion&&request===reportRequest&&state.report===report){report.supplierPrices=supplierPrices(report.ledger,older);render();}break;}
-    case 'scanInvoiceImage': {const form=dialog.querySelector('form[data-form="invoice"]'),file=form?.elements.invoiceImage?.files?.[0];if(!file||!state.manage)throw Error('invoiceScanError');const status=form.querySelector('[data-invoice-scan-status]'),button=form.querySelector('[data-action="scanInvoiceImage"]');button.disabled=true;status.textContent=t('loading');try{const raw=await readInvoiceImage(file,n=>{if(form.isConnected)status.textContent=t('loading')+' '+n+'%';});if(form.isConnected&&dialog.open){form.elements.invoiceText.value=raw;status.textContent=t('invoiceScanReady');updateInvoiceHints(form);}}catch{if(form.isConnected)status.textContent=t('invoiceScanError');}finally{button.disabled=false;}break;}
+    case 'scanInvoiceImage': {const form=dialog.querySelector('form[data-form="invoice"]'),file=photoFile(form?.elements.invoiceImage);if(!file||!state.manage)throw Error('invoiceScanError');const status=form.querySelector('[data-invoice-scan-status]'),button=form.querySelector('[data-action="scanInvoiceImage"]');button.disabled=true;status.textContent=t('loading');try{const raw=await readInvoiceImage(file,n=>{if(form.isConnected)status.textContent=t('loading')+' '+n+'%';});if(form.isConnected&&dialog.open){form.elements.invoiceText.value=raw;status.textContent=t('invoiceScanReady');updateInvoiceHints(form);}}catch{if(form.isConnected)status.textContent=t('invoiceScanError');}finally{button.disabled=false;}break;}
     case 'invoiceHints': {const form=dialog.querySelector('form[data-form="invoice"]');if(form)updateInvoiceHints(form);break;}
     case 'addInvoiceHint': {const [id,code]=JSON.parse(value),form=dialog.querySelector('form[data-form="invoice"]'),list=form?.querySelector('[data-invoice-lines]');if(!list||!state.products.some(p=>p.id===id&&!p.archived))break;let select=[...list.querySelectorAll('select[name^="product_"]')].find(x=>!x.value);if(!select){if(list.children.length>=50)break;const i=Number(list.dataset.next||1);list.insertAdjacentHTML('beforeend',view.invoiceLine(state,i));list.dataset.next=String(i+1);select=list.lastElementChild.querySelector('select[name^="product_"]');}select.value=id;const row=select.closest('[data-line]'),i=row.dataset.line;form.elements['supplier_code_'+i].value=code;invoiceLineState(row);form.elements['qty_'+i].focus();break;}
     case 'matchSupplierCode': {const row=dialog.querySelector('[data-line="'+CSS.escape(value)+'"]');if(row)invoiceLineState(row,true);break;}
@@ -642,7 +652,8 @@ async function handleAction(action, value) {
     case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
     case 'section': selectPart(state.parts.find(part => part.id === value)); break;
     case 'back': clearPart(); render(); break;
-    case 'close': dialog.close(); break;
+    case 'takeFormPhoto': takeFormPhoto(value);break;
+    case 'close': closeCamera();dialog.close(); break;
     case 'stopScan': stopScan(); break;
     case 'useBarcode': finishScan?.(document.querySelector('#manual-barcode')?.value); break;
     case 'clearBarcode': state.barcodeSearch='';state.cataloguePage=0;render({preserveFocus:false});break;
@@ -739,7 +750,7 @@ async function handleForm(kind, values) {
       const old = state.products.find(item => item.id === values.id);
       if(values.id&&!old)throw Error('reportProductUnavailable');
       let photo = values.removePhoto ? '' : old?.photo || '';
-      if (values.photo.size) photo = await compressPhoto(values.photo);
+      if (values.photo?.size) photo = await compressPhoto(values.photo);
       const baseline = values.baseline === '' ? undefined : quantity(values.baseline);
       const fields = { name:required(values.name), category:required(values.category), unit:required(values.unit),
         barcode:values.barcode.trim(), supplierCodes:readMappings(values,required(values.unit)), location:values.location.trim(), section:values.section, photo, notes:(values.notes || '').trim(), ...(old?.countDate ? {countDate:old.countDate} : {}), archived:old?.archived || false };
@@ -888,7 +899,7 @@ document.addEventListener('submit', async event => {
   const button = form.querySelector('button[type=submit]');
   if (button?.disabled) return;
   if (button) button.disabled = true;
-  try { await handleForm(form.dataset.form,Object.fromEntries(new FormData(form))); }
+  try {const values=Object.fromEntries(new FormData(form));if(form.dataset.form==='editProduct'&&photoFile(form.elements.photo))values.photo=photoFile(form.elements.photo);await handleForm(form.dataset.form,values); }
   catch (error) { showError(error); }
   finally { if (button) button.disabled = false; }
 });
@@ -911,6 +922,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const field = event.target;
   try {
+    if(field.type==='file'&&['photo','label','invoiceImage'].includes(field.name)&&field.form){if(field.files?.[0]){capturedFiles.delete(field);previewSelectedPhoto(field,field.files[0]);if(field.name==='label')await readLabelIntoForm(field,field.files[0]);}return;}
     const invoice=field.closest('form[data-form="invoice"]');if(invoice){const row=field.closest('[data-line]');if(row){invoiceLineState(row,field.name.startsWith('supplier_code_'));return;}if(['supplier','invoiceLocation'].includes(field.name)){for(const r of invoice.querySelectorAll('[data-line]'))invoiceLineState(r,true);if(invoice.elements.invoiceText.value)updateInvoiceHints(invoice);return;}}
     if(field.id==='spot-location'){const form=spotForm();if(form)refreshSpotPicker({autoSelect:Boolean(form.dataset.barcode||form.querySelector('#spot-search').value.trim())});return;}
     if(field.id==='spot-product'){const form=spotForm();if(form)updateSpotSelection(form,form.dataset.selected||'');return;}
