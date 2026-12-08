@@ -5,17 +5,17 @@ export function captureSize(width,height,max=2200){
  const scale=Math.min(1,max/Math.max(width,height));
  return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))};
 }
-// Match the visible 3:2 viewfinder exactly, without stretching the image.
+// Match the visible portrait viewfinder (2:3 width:height), without stretching.
 export function productCrop(width,height,max=2200){
  captureSize(width,height,max);
- const sw=Math.min(width,height*1.5),sh=sw/1.5;
- const n=Math.max(1,Math.floor(Math.min(sw,max)/3));
- return {sx:(width-sw)/2,sy:(height-sh)/2,sw,sh,width:3*n,height:2*n};
+ const sh=Math.min(height,width*1.5),sw=sh*2/3;
+ const n=Math.max(1,Math.floor(Math.min(sh,max)/3));
+ return {sx:(width-sw)/2,sy:(height-sh)/2,sw,sh,width:2*n,height:3*n};
 }
 export function productFit(width,height){
  captureSize(width,height);
- const scale=Math.min(279/width,186/height,1),w=width*scale,h=height*scale;
- return {width:279,height:186,x:(279-w)/2,y:(186-h)/2,w,h};
+ const scale=Math.min(186/width,279/height,1),w=width*scale,h=height*scale;
+ return {width:186,height:279,x:(186-w)/2,y:(279-h)/2,w,h};
 }
 export function stopTracks(stream){for(const track of stream?.getTracks?.()||[])track.stop();}
 export function closeCamera(){active?.close();}
@@ -43,7 +43,7 @@ export async function openCamera(t,onPhoto,{productFrame=false}={}){
  }catch{if(!closed){status.textContent=t('photoError');capture.disabled=false;}}});
  document.body.append(d);d.showModal();
  try{
-  const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:productFrame?1280:1080}},audio:false});
+  const acquired=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:productFrame?1280:1920},height:{ideal:productFrame?1920:1080}},audio:false});
   if(closed){stopTracks(acquired);return;}
   stream=acquired;video.srcObject=stream;await video.play();
   if(!closed){capture.disabled=false;status.textContent=t(productFrame?'cameraReadyThreeTwo':'cameraReady');}
