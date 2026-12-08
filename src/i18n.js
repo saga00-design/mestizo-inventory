@@ -346,6 +346,7 @@ const strings = {
   galleryPhoto: ["Choose from gallery","Elegir de la galería","ग्यालरीबाट छान्नुहोस्"],
   cameraStarting: ["Opening rear camera…","Abriendo cámara trasera…","पछाडिको क्यामेरा खोल्दै…"],
   cameraShutter: ["Take picture","Tomar fotografía","फोटो खिच्नुहोस्"],
+  cameraReadyThreeTwo: ['3:2 landscape — keep the whole product inside the frame, then take the picture.','Formato horizontal 3:2: mantén todo el producto dentro del encuadre.','३:२ फ्रेमभित्र पूरा वस्तु राखेर फोटो खिच्नुहोस्।'],
   cameraReady: ["Position the item and tap Take picture.","Coloca el artículo y pulsa Tomar fotografía.","वस्तु मिलाएर फोटो खिच्नुहोस्।"],
   cameraNative: ["Use device camera instead","Usar cámara del dispositivo","उपकरणको क्यामेरा प्रयोग गर्नुहोस्"],
   cameraPermissionHelp: ["Camera access is unavailable. Allow camera permission in your browser or use the device camera option below.","Permite la cámara en el navegador o usa la opción inferior.","ब्राउजरमा क्यामेरा अनुमति दिनुहोस् वा तलको विकल्प प्रयोग गर्नुहोस्।"],
