@@ -214,6 +214,45 @@ service cloud.firestore {
           && request.resource.data.sales is number && request.resource.data.sales > 0 && request.resource.data.sales <= 1000000000
           && request.resource.data.confirmed == true;
       }
+      // Staff can see a deliberately limited product picker, not stock levels or cost prices.
+      match /breakageCatalog/{id} {
+        allow read: if manager(rid) || member(rid);
+        allow create, update: if manager(rid)
+          && request.resource.data.keys().hasOnly(['productId','masterId','section','location','name','unit','category','barcode','photo'])
+          && request.resource.data.productId == id
+          && request.resource.data.masterId is string && request.resource.data.section is string
+          && request.resource.data.location is string && request.resource.data.name is string
+          && request.resource.data.unit is string && request.resource.data.category is string
+          && request.resource.data.barcode is string && request.resource.data.photo is string
+          && request.resource.data.photo.size() <= 85000;
+        allow delete: if manager(rid);
+      }
+      match /breakageRequests/{id} {
+        function pickPath() { return /databases/$(database)/documents/restaurants/$(rid)/breakageCatalog/$(request.resource.data.productId); }
+        function matchesPick(d) {
+          let p = get(pickPath()).data;
+          return p.productId == d.productId && p.masterId == d.masterId && p.section == d.section && p.name == d.name && p.unit == d.unit;
+        }
+        allow read: if manager(rid) || (member(rid) && resource.data.updatedBy == uid());
+        allow create: if (manager(rid) || member(rid)) && stamped(request.resource.data)
+          && request.resource.data.keys().hasOnly(['productId','masterId','section','name','unit','quantity','reason','note','date','month','evidence','status','updatedBy','updatedAt'])
+          && request.resource.data.status == 'pending'
+          && request.resource.data.productId is string && request.resource.data.masterId is string
+          && request.resource.data.section is string && request.resource.data.name is string && request.resource.data.unit is string
+          && request.resource.data.quantity is int && request.resource.data.quantity > 0 && request.resource.data.quantity <= 1000000
+          && request.resource.data.reason in ['accidental','customer','washing','damaged','other']
+          && request.resource.data.note is string && request.resource.data.note.size() <= 1000
+          && (request.resource.data.reason != 'other' || request.resource.data.note.size() > 0)
+          && request.resource.data.month is string && request.resource.data.month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+          && request.resource.data.date is string && request.resource.data.date.matches(request.resource.data.month + '-[0-9]{2}')
+          && request.resource.data.evidence is string && request.resource.data.evidence.size() <= 85000
+          && matchesPick(request.resource.data);
+        allow update: if manager(rid) && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
+          && request.resource.data.status in ['approved','rejected']
+          && request.resource.data.reviewedBy == uid() && request.resource.data.reviewedAt == request.time
+          && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/restaurants/$(rid)/stockLedger/$('breakage-' + id)));
+      }
       match /stockLedger/{id} {
         allow read: if manager(rid);
         allow create: if manager(rid) && stamped(request.resource.data)

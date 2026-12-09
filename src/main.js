@@ -15,6 +15,7 @@ import { masterMode, masterId, projectStock } from './master-stock.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
+import {breakageRequest,breakageSummary} from './breakage.js';
 import { nextSort } from './report-sort.js';
 import {readMappings,lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
 import {matchVisual,usablePhoto} from './visual-match.js';
@@ -225,6 +226,28 @@ function showDialog(kind, id = '') {
   if (!dialog.open) dialog.showModal();
   if(kind==='spot'){const form=spotForm();spotDrafts.set(form,{draft:new Map(),saved:new Map(),section:'',category:'',visual:'',busy:false});refreshSpotPicker();}
 }
+let breakageItems=[],breakageRequests=[];
+function breakageForm(){return dialog.querySelector('form[data-form="breakage"]');}
+async function showBreakage(){
+ if(fbActive())throw Error('permission');online();
+ const version=restaurantVersion,account=accountVersion,rid=state.rid;
+ if(state.manage)await db.publishBreakageCatalog(rid);
+ const [items,requests]=await Promise.all([db.listBreakageCatalog(rid),db.listBreakageRequests(rid,state.manage)]);
+ if(version!==restaurantVersion||account!==accountVersion)return;
+ breakageItems=items;breakageRequests=requests;showDialog('breakage');refreshBreakagePicker();
+ const queue=dialog.querySelector('[data-breakage-queue]');queue.innerHTML=view.breakageQueue(state,requests);
+}
+function refreshBreakagePicker(auto=false){
+ const form=breakageForm();if(!form)return;
+ const section=form.elements.breakageLocation.value,search=form.elements.breakageSearch.value,barcode=form.dataset.barcode||'',visual=form.dataset.visual||'';
+ const locations=[...new Map(breakageItems.map(p=>[p.section,{id:p.section,name:p.location}])).values()].sort((a,b)=>a.name.localeCompare(b.name));
+ form.elements.breakageLocation.innerHTML='<option value="">'+view.text('all')+'</option>'+view.opts(locations,section);
+ const rows=spotMatches(breakageItems,{name:search,barcode,section}).filter(p=>!visual||p.id===visual),select=form.elements.product,old=select.value;
+ select.innerHTML='<option value="">'+view.text('choose')+'</option>'+view.opts(rows.map(p=>({id:p.id,name:p.name+' · '+p.location})),rows.some(p=>p.id===old)?old:auto&&rows.length===1?rows[0].id:'');
+ form.querySelector('[data-breakage-match]').textContent=rows.length+' '+t('spotMatches')+(barcode?' · '+barcode:'');
+ const item=rows.find(p=>p.id===select.value),preview=form.querySelector('[data-breakage-preview]');
+ preview.innerHTML=item?view.breakagePreview(item):'';
+}
 function updateInvoiceHints(form){const output=form.querySelector('[data-invoice-hints]'),hints=invoiceHints(form.elements.invoiceText.value,state.products,form.elements.invoiceLocation.value,form.elements.supplier.value);output.innerHTML=view.invoiceHintRows(state,hints);}
 function invoiceLineState(row,auto=false){
  const form=row.closest('form'),i=row.dataset.line,code=form.elements['supplier_code_'+i].value,supplier=form.elements.supplier.value,select=form.elements['product_'+i],status=row.querySelector('[data-pack-preview]');
@@ -297,9 +320,10 @@ function openReportPhoto(id){
  closeVisual();const d=document.createElement('dialog');visualOverlay=d;d.className='photo-viewer';d.innerHTML='<div class="heading"><h2>'+view.esc(product?.name||row.name)+'</h2>'+view.btn('close','closeVisual','','quiet')+'</div><img src="'+view.esc(photo)+'" alt="'+view.esc(product?.name||row.name)+'">';document.body.append(d);d.addEventListener('cancel',e=>{e.preventDefault();closeVisual();});d.showModal();
 }
 function openVisual(target){
- const form=target==='spot'?spotForm():target.startsWith('invoice:')?dialog.querySelector('form[data-form="invoice"]'):null;
+ const form=target==='breakage'?breakageForm():target==='spot'?spotForm():target.startsWith('invoice:')?dialog.querySelector('form[data-form="invoice"]'):null;
  let products;
- if(target==='spot'&&form)products=spotProducts().filter(p=>!spotState(form)?.section||p.section===spotState(form).section);
+ if(target==='breakage'&&form)products=breakageItems.filter(p=>!form.elements.breakageLocation.value||p.section===form.elements.breakageLocation.value);
+ else if(target==='spot'&&form)products=spotProducts().filter(p=>!spotState(form)?.section||p.section===spotState(form).section);
  else if(target.startsWith('invoice:')&&form)products=state.products.filter(p=>!form.elements.invoiceLocation.value||p.section===form.elements.invoiceLocation.value);
  else if(target==='search'&&state.tab==='dashboard'&&state.part)products=state.part.items;
  else if(target==='search'&&state.tab==='catalogue'&&state.manage){const fb=fbActive(),section=fb?selectedLocation(state.sections,state.products,state.locationFilter):selectedEquipment(state.sections,state.products,state.equipmentFilter);products=state.products.filter(p=>!p.archived&&(fb?(!section||p.section===section):equipmentMatches(p,section,state.sections)));}
@@ -315,7 +339,7 @@ function openVisual(target){
  try{const matches=await matchVisual(file,products,(n,total)=>{if(valid()&&run===request)status.textContent=t('loading')+' '+n+'/'+total;},()=>!valid()||run!==request);if(!valid()||run!==request)return;
  status.textContent=t(matches.length?'visualReview':'visualNoPhotos');
  for(const group of matches){const card=document.createElement('div');card.className='visual-match-row';const image=document.createElement('img');image.src=group.photo;image.alt='';card.append(image);const content=document.createElement('div'),title=document.createElement('strong');title.textContent=group.name;content.append(title);
- for(const item of group.items){const button=document.createElement('button');button.type='button';button.textContent=(state.sections.find(s=>s.id===item.section)?.name||item.location||item.name);button.addEventListener('click',()=>{if(!valid()||run!==request)return;closeVisual();if(target==='spot'){delete form.dataset.barcode;const d=spotState(form);d.section=item.section;d.category='';d.visual=item.id;form.querySelector('#spot-search').value='';form.querySelector('#spot-status-filter').value='';refreshSpotPicker({autoSelect:true});}else if(target.startsWith('invoice:')){const i=target.split(':')[1],select=form.elements['product_'+i];if(select){select.value=item.id;invoiceLineState(select.closest('[data-line]'));form.elements['qty_'+i].focus();}}else{state.search='';state.barcodeSearch='';state.visualProductId=item.id;state.category='';state.cataloguePage=0;render({preserveFocus:false});}});content.append(button);}
+ for(const item of group.items){const button=document.createElement('button');button.type='button';button.textContent=(state.sections.find(s=>s.id===item.section)?.name||item.location||item.name);button.addEventListener('click',()=>{if(!valid()||run!==request)return;closeVisual();if(target==='breakage'){delete form.dataset.barcode;form.dataset.visual=item.id;form.elements.breakageLocation.value=item.section;form.elements.breakageSearch.value='';refreshBreakagePicker(true);form.elements.quantity.focus();}else if(target==='spot'){delete form.dataset.barcode;const d=spotState(form);d.section=item.section;d.category='';d.visual=item.id;form.querySelector('#spot-search').value='';form.querySelector('#spot-status-filter').value='';refreshSpotPicker({autoSelect:true});}else if(target.startsWith('invoice:')){const i=target.split(':')[1],select=form.elements['product_'+i];if(select){select.value=item.id;invoiceLineState(select.closest('[data-line]'));form.elements['qty_'+i].focus();}}else{state.search='';state.barcodeSearch='';state.visualProductId=item.id;state.category='';state.cataloguePage=0;render({preserveFocus:false});}});content.append(button);}
  card.append(content);results.append(card);}
  }catch{if(valid()&&run===request)status.textContent=t('visualScanError');}
  };
@@ -326,7 +350,7 @@ function openVisual(target){
 const capturedFiles=new WeakMap();
 function photoFile(field){return field&&(capturedFiles.get(field)||field.files?.[0]);}
 function previewSelectedPhoto(field,file){const form=field.form,preview=form?.querySelector('[data-photo-preview="'+CSS.escape(field.name)+'"]'),status=form?.querySelector('[data-photo-selected="'+CSS.escape(field.name)+'"]');if(status)status.textContent=file?file.name:'';if(!preview)return;preview.hidden=!file;if(file){const url=URL.createObjectURL(file);preview.onload=preview.onerror=()=>URL.revokeObjectURL(url);preview.src=url;}else preview.removeAttribute('src');}
-function takeFormPhoto(name){const form=dialog.querySelector('form[data-form]'),field=form?.elements[name];if(!state.manage||!dialog.open||!field||field.type!=='file'||!['photo','label','invoiceImage'].includes(name))return;const version=restaurantVersion,account=accountVersion;openCamera(t,file=>{if(!dialog.open||!field.isConnected||version!==restaurantVersion||account!==accountVersion)return;field.value='';capturedFiles.set(field,file);previewSelectedPhoto(field,file);if(name==='label')readLabelIntoForm(field,file).catch(showError);},{productFrame:name==='photo'});}
+function takeFormPhoto(name){const form=dialog.querySelector('form[data-form]'),field=form?.elements[name];if((!state.manage&&name!=='evidence')||!dialog.open||!field||field.type!=='file'||!['photo','label','invoiceImage','evidence'].includes(name))return;const version=restaurantVersion,account=accountVersion;openCamera(t,file=>{if(!dialog.open||!field.isConnected||version!==restaurantVersion||account!==accountVersion)return;field.value='';capturedFiles.set(field,file);previewSelectedPhoto(field,file);if(name==='label')readLabelIntoForm(field,file).catch(showError);},{productFrame:name==='photo'});}
 async function readLabelIntoForm(field,file){notify('loading');const form=field.form,label=await readLabel(file);if(!label)throw Error('ocrError');if(dialog.open&&dialog.contains(form)&&photoFile(field)===file){form.elements.name.value=label;notify('saved');}}
 let finishScan=null;
 function stopScan() {
@@ -348,7 +372,7 @@ async function scan(target) {
     <p>${view.text('camera')}</p><video autoplay playsinline muted></video>
     <p data-camera-status role="status" class="muted"></p>
     <div class="manual-barcode"><input id="manual-barcode" type="text" maxlength="100" inputmode="numeric" autocomplete="off" aria-label="${view.text('barcode')}" placeholder="${view.text('barcode')}">${view.btn('useBarcode','useBarcode','','primary')}</div>`;
-  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab,origin=target==='spot'?spotForm():null;
+  const version=restaurantVersion,account=accountVersion,part=state.part?.id,tab=state.tab,origin=target==='spot'?spotForm():target==='breakage'?breakageForm():null;
   document.body.append(overlay);
   overlay.addEventListener('cancel', event => { event.preventDefault(); stopScan(); });
   const accept=raw=>{
@@ -358,6 +382,9 @@ async function scan(target) {
     if(target==='product'){
       const input=dialog.querySelector('[name=barcode]');
       if(input)input.value=barcode;
+    }else if(target==='breakage'){
+      if(!origin||!dialog.open||breakageForm()!==origin)return;
+      origin.dataset.barcode=barcode;delete origin.dataset.visual;origin.elements.breakageSearch.value='';refreshBreakagePicker(true);
     }else if(target==='spot'){
       if(!origin||!dialog.open||spotForm()!==origin)return;
       origin.dataset.barcode=barcode;origin.querySelector('#spot-search').value='';const d=spotState(origin);d.visual='';d.category='';origin.querySelector('#spot-status-filter').value='';refreshSpotPicker({autoSelect:true});
@@ -477,7 +504,7 @@ async function computeReport(month) {
   if(fb&&openingVerified){const previousPrices=await db.listSessionValuation(rid,previous.month),prices=new Map(previousPrices.flatMap(p=>Object.entries(p.prices||{}))),oldRows=Object.entries(previous.bySection).flatMap(([section,items])=>Object.entries(items).map(([id,quantity])=>({id,quantity})));
     opening=stockValuation(oldRows,prices);}
   if(fb&&parts.length&&parts.every(p=>p.status==='approved'))closing=stockValuation(rows.filter(r=>!r.missing).map(r=>({id:r.id,quantity:r.current})),new Map(rows.map(r=>[r.id,r.costPrice])));
-  return {month,prior:previous.month,...result,progress:progressOf(rows),openingVerified,opening,closing,gp,gpResult:gp?grossProfit(gp):null,pars,replenishment:replenishment(state.products,pars,observations),ledger:ledger.sort((a,b)=>b.date.localeCompare(a.date)),departments:[...departmentStats.values()],employees:[...employeeStats.values()]};
+  return {month,prior:previous.month,...result,breakages:breakageSummary(ledger),progress:progressOf(rows),openingVerified,opening,closing,gp,gpResult:gp?grossProfit(gp):null,pars,replenishment:replenishment(state.products,pars,observations),ledger:ledger.sort((a,b)=>b.date.localeCompare(a.date)),departments:[...departmentStats.values()],employees:[...employeeStats.values()]};
 }
 let reportRequest=0;
 async function refreshReport(month=state.reportMonth||state.month||state.defaultMonth){
@@ -551,6 +578,10 @@ async function exportCatalogue(withPhotos=false) {
 
 async function handleAction(action, value) {
   switch (action) {
+    case 'breakage': await showBreakage();break;
+    case 'reviewBreakage': {if(!state.manage||fbActive())throw Error('permission');const [id,approve]=JSON.parse(value);if(!confirm(t(approve?'approveBreakageConfirm':'rejectBreakageConfirm')))break;await db.reviewBreakage(state.rid,id,approve);notify('saved');await showBreakage();if(state.tab==='reports')await refreshReport();break;}
+    case 'breakageStep': {const form=breakageForm();if(form){const q=Number(form.elements.quantity.value)||1;form.elements.quantity.value=String(Math.max(1,Math.min(1000000,q+Number(value))));}break;}
+    case 'clearBreakageSearch': {const form=breakageForm();if(form){delete form.dataset.barcode;delete form.dataset.visual;form.elements.breakageSearch.value='';refreshBreakagePicker();}break;}
     case 'signOut':
       if (writes.size||quantityWrites.size) { notify('saving'); break; }
       await db.logout();
@@ -739,6 +770,7 @@ async function handleForm(kind, values) {
   online();
   const rid = state.rid;
   switch (kind) {
+    case 'breakage': {if(fbActive())throw Error('permission');const evidence=values.evidence?.size?await compressPhoto(values.evidence):'',fields=breakageRequest(values,breakageItems,evidence);await db.submitBreakage(rid,db.newId(),fields);notify('breakageSubmitted');if(rid===state.rid)await showBreakage();return;}
     case 'session': {
       if (!state.products.some(p=>!p.archived)) throw new Error('catalogueFirst');
       const plans = state.sections.map(part => {
@@ -930,7 +962,7 @@ document.addEventListener('submit', async event => {
   if (button?.disabled) return;
   if(form.dataset.form==='spot'){try{await saveSpotCounts(form);}catch(error){showError(error);}return;}
   if (button) button.disabled = true;
-  try {const values=Object.fromEntries(new FormData(form));if(form.dataset.form==='editProduct'&&photoFile(form.elements.photo))values.photo=photoFile(form.elements.photo);await handleForm(form.dataset.form,values); }
+  try {const values=Object.fromEntries(new FormData(form));if(form.dataset.form==='editProduct'&&photoFile(form.elements.photo))values.photo=photoFile(form.elements.photo);if(form.dataset.form==='breakage'&&photoFile(form.elements.evidence))values.evidence=photoFile(form.elements.evidence);await handleForm(form.dataset.form,values); }
   catch (error) { showError(error); }
   finally { if (button) button.disabled = false; }
 });
@@ -942,6 +974,7 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('input', event => {
+  if(event.target.name==='breakageSearch'){const form=breakageForm();if(form){delete form.dataset.barcode;delete form.dataset.visual;refreshBreakagePicker();}return;}
   if(event.target.closest('form[data-form="invoice"] [data-line]')&&/^(qty_|cost_)/.test(event.target.name)){invoiceLineState(event.target.closest('[data-line]'));return;}
   if(event.target.id==='report-search'){state.reportQuery=event.target.value;render();return;}
   if(event.target.dataset.spotCount){setSpotEntry(event.target.form,event.target.dataset.spotCount,event.target.value,event.target.validity.badInput||!event.target.checkValidity());return;}
@@ -955,7 +988,8 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const field = event.target;
   try {
-    if(field.type==='file'&&['photo','label','invoiceImage'].includes(field.name)&&field.form){if(field.files?.[0]){capturedFiles.delete(field);previewSelectedPhoto(field,field.files[0]);if(field.name==='label')await readLabelIntoForm(field,field.files[0]);}return;}
+    if(field.type==='file'&&['photo','label','invoiceImage','evidence'].includes(field.name)&&field.form){if(field.files?.[0]){capturedFiles.delete(field);previewSelectedPhoto(field,field.files[0]);if(field.name==='label')await readLabelIntoForm(field,field.files[0]);}return;}
+    if(field.form?.dataset.form==='breakage'&&['breakageLocation','product'].includes(field.name)){if(field.name==='breakageLocation'){delete field.form.dataset.barcode;delete field.form.dataset.visual;}refreshBreakagePicker();return;}
     const invoice=field.closest('form[data-form="invoice"]');if(invoice){const row=field.closest('[data-line]');if(row){invoiceLineState(row,field.name.startsWith('supplier_code_'));return;}if(['supplier','invoiceLocation'].includes(field.name)){for(const r of invoice.querySelectorAll('[data-line]'))invoiceLineState(r,true);if(invoice.elements.invoiceText.value)updateInvoiceHints(invoice);return;}}
     if(field.id==='spot-category'||field.id==='spot-status-filter'){const form=spotForm(),d=spotState(form);if(d){if(field.id==='spot-category')d.category=field.value;refreshSpotPicker();}return;}
     if (field.dataset.count) {

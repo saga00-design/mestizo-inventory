@@ -3,10 +3,11 @@ import { fbId, isFB, starterSections } from './inventory-workspaces.js';
 import { drinkSections } from './fb-stock.js';
 import { duplicatePlan, fingerprint } from './duplicate-stock.js';
 import { drinksLocation, drinksResetPlan } from './drinks-reset.js';
-import { isMaster, masterMode, masterKey, masterEdit, masterLocations, masterReadiness } from './master-stock.js';
+import { isMaster, masterMode, masterKey, masterEdit, masterLocations, masterReadiness, projectStock } from './master-stock.js';
 import { stepQuantity } from './quick-quantity.js';
 import { validMonth } from './stock-ledger.js';
 import { checkMappings, lookupSupplierCode } from './supplier-codes.js';
+import {breakageCatalog,breakageLedger} from './breakage.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -112,6 +113,34 @@ export async function saveMonthlyGP(rid,month,fields){
  await setDoc(ref(restaurant(rid,'monthlyGP',month)),{...fields,...stamp()});
 }
 
+// Dedicated staff-facing catalogue contains no quantity, prices or private stock metadata.
+export async function publishBreakageCatalog(rid){
+ const [products,sections,baselines,existing]=await Promise.all(['products','sections','baselines','breakageCatalog'].map(n=>listRestaurantConfirmed(rid,n)));
+ const rows=breakageCatalog(projectStock(products,baselines,sections).products,sections);
+ const old=new Map(existing.map(({id,...fields})=>[id,fields])),ids=new Set(rows.map(r=>r.id));
+ const changes=rows.filter(r=>JSON.stringify(old.get(r.id))!==JSON.stringify(r.fields)).map(r=>({id:r.id,fields:r.fields}));
+ for(const id of old.keys())if(!ids.has(id))changes.push({id});
+ for(let i=0;i<changes.length;i+=100){const batch=writeBatch(db);for(const r of changes.slice(i,i+100)){const target=ref(restaurant(rid,'breakageCatalog',r.id));if(r.fields)batch.set(target,r.fields);else batch.delete(target);}await batch.commit();}
+ return rows.length;
+}
+export const listBreakageCatalog=rid=>getDocsFromServer(group(restaurant(rid,'breakageCatalog'))).then(s=>s.docs.map(unpack));
+export const listBreakageRequests=(rid,manage)=>getDocsFromServer(manage?group(restaurant(rid,'breakageRequests')):query(group(restaurant(rid,'breakageRequests')),where('updatedBy','==',actor()))).then(s=>s.docs.map(unpack));
+export async function submitBreakage(rid,id,fields){await setDoc(ref(restaurant(rid,'breakageRequests',id)),{...fields,...stamp()});}
+export async function reviewBreakage(rid,id,approve){
+ await runTransaction(db,async tx=>{
+  const target=ref(restaurant(rid,'breakageRequests',id)),request=(await tx.get(target)).data();
+  if(!request||request.status!=='pending')throw Error('breakageInvalid');
+  if(approve){
+   const month=await tx.get(ref(session(rid,request.month))),ledger=ref(restaurant(rid,'stockLedger','breakage-'+id)),existing=await tx.get(ledger),itemDoc=await tx.get(ref(restaurant(rid,'products',request.masterId||request.productId)));
+   if(month.data()?.status==='finalised')throw Error('ledgerClosed');
+   if(existing.exists()||!itemDoc.exists())throw Error('breakageInvalid');
+   const raw={...itemDoc.data(),id:itemDoc.id},product=request.masterId?(isMaster(raw)&&masterLocations.some(x=>x.id===request.section)&&request.productId===request.section+'~'+raw.id?{...raw,...raw.locations?.[request.section],id:request.productId,masterId:raw.id,section:request.section}:null):(!isMaster(raw)?raw:null);
+   const fields=breakageLedger(request,product);
+   tx.set(ledger,{...fields,...stamp()});audit(rid,tx,{kind:'catalogue',target:id,operation:'approveBreakage',session:request.month});
+  }else audit(rid,tx,{kind:'catalogue',target:id,operation:'rejectBreakage',session:request.month});
+  tx.update(target,{status:approve?'approved':'rejected',reviewedBy:actor(),reviewedAt:serverTimestamp()});
+ });
+}
 export async function saveLedger(rid,id,fields){
  if(!validMonth(fields.month)||fields.date.slice(0,7)!==fields.month)throw Error('ledgerInvalid');
  await runTransaction(db,async tx=>{
@@ -520,7 +549,7 @@ export function finalise(rid, month) {
   return batch.commit();
 }
 export async function backup(rid) {
-  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger','parLevels','monthlyGP','staffNames'];
+  const names = ['departments','sections','products','baselines','staff','sessions','audit','stockLedger','parLevels','monthlyGP','staffNames','breakageRequests'];
   const result = Object.fromEntries(await Promise.all(names.map(async name => [name, await listRestaurant(rid, name)])));
   result.sessions = await Promise.all(result.sessions.map(async monthly => ({
     ...monthly,
