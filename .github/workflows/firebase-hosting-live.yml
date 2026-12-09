@@ -33,6 +33,14 @@ jobs:
         run: |
           mapfile -t tests < <(find tests -maxdepth 1 -name '*.test.js' ! -name 'firestore.test.js' | sort)
           node --test "${tests[@]}"
+      - name: Check responsive product card layout
+        run: |
+          if command -v google-chrome >/dev/null; then
+            CHROMIUM_PATH="$(command -v google-chrome)" node tests/mobile-layout.js
+          else
+            npx playwright-core install chromium
+            CHROMIUM_PATH="$(node --input-type=module -e "import {chromium} from 'playwright-core'; console.log(chromium.executablePath())")" node tests/mobile-layout.js
+          fi
       - run: npm run build
       - name: Publish Hosting only
         env:
