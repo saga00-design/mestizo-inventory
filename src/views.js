@@ -1,5 +1,5 @@
 import { t, language } from './i18n.js';
-import { catalogueGroups } from './catalogue-display.js';
+import { catalogueGroups, equipmentTabs, selectedEquipment, equipmentMatches } from './catalogue-display.js';
 import { isFB, venueId, venueChoices, inventoryFor } from './inventory-workspaces.js';
 import { locationTabs, valueOf, stockTotals, selectedLocation, stockPage, stockValues } from './fb-stock.js';
 import { masterMode, masterCount } from './master-stock.js';
@@ -145,14 +145,17 @@ export function catalogue(s) {
   const venue=s.profile.restaurants.find(r=>r.id===s.rid),fb=isFB(venue),master=masterMode(venue);
   const tabs=fb?locationTabs(s.sections,s.products):[];
   const selected=fb&&!s.archived?selectedLocation(s.sections,s.products,s.locationFilter):'';
+  const equipment=!fb&&!s.archived?equipmentTabs(s.sections,s.products):[];
+  const equipmentSelected=equipment.length?selectedEquipment(s.sections,s.products,s.equipmentFilter):'';
+  const equipmentNav=equipment.length?`<nav class="location-tabs equipment-tabs" aria-label="${text('section')}">${equipment.map(part=>`<button type="button" data-action="equipmentFilter" data-value="${esc(part.id)}" ${equipmentSelected===part.id?'aria-current="page"':''}><span>${part.id==='__unassigned__'?text('unassignedProducts'):esc(part.name)}</span><strong>${part.count} ${text('products')}</strong></button>`).join('')}</nav>`:'';
   const totals=stockTotals(s.products);
   const valuation=fb?stockValues(s.products,s.productBaselines,tabs):null;
   const showValue=value=>valuation?.duplicate||totals.duplicates?'—':money(value);
   const locationNav=fb&&!s.archived?`<div class="stock-value-bar"><nav class="location-tabs value-tabs" aria-label="${text('location')}">${tabs.map(part=>`<button type="button" data-action="locationFilter" data-value="${esc(part.id)}" ${selected===part.id?'aria-current="page"':''}><span>${esc(part.name)}</span><strong>${showValue(valuation.byLocation.get(part.id))}</strong></button>`).join('')}</nav><div class="grand-stock-value" role="status"><span>${text('totalStockValue')}</span><strong>${showValue(valuation.total)}</strong></div></div>`:'';
-  const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected));
+  const list = s.products.filter(item => Boolean(item.archived) === s.archived && (!selected||item.section===selected) && equipmentMatches(item,equipmentSelected,s.sections));
   const products = list.filter(item => (!s.visualProductId||item.id===s.visualProductId)&&matches(item,s.search,s.barcodeSearch) && (!s.category || item.category === s.category));
   const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
-  const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):s.sections,page?page.items:products,s.archived);
+  const sections = catalogueGroups(selected?s.sections.filter(p=>p.id===selected):equipmentSelected?s.sections.filter(p=>p.id===equipmentSelected):s.sections,page?page.items:products,s.archived);
   const pagination=page&&page.pages>1?`<div class="actions stock-pagination"><button type="button" data-action="cataloguePage" data-value="${page.index-1}" ${page.index===0?'disabled':''}>${text('pagePrevious')}</button><span>${page.start}–${page.end} / ${products.length} · ${text('page')} ${page.index+1}/${page.pages}</span><button type="button" data-action="cataloguePage" data-value="${page.index+1}" ${page.index+1>=page.pages?'disabled':''}>${text('pageNext')}</button></div>`:'';
   const quantityControls=item=>`<p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>`;
   const cards = items => items.map(item => `<article class="card product"><div class="product-image">${photo(item)}</div><div class="product-body"><div class="eyebrow">${esc(item.category)}</div><h2>${esc(item.name)}</h2>
@@ -165,7 +168,7 @@ export function catalogue(s) {
     + `<p class="inventory-label">${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbStock':'equipmentStock')}</p>`
     + `<p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${master?masterCount(s.products):fb?totals.unique:s.products.filter(p=>!p.archived).length} ${text(master?'masterProducts':fb?'stockItems':'products')}</p>`
     + (fb&&totals.duplicates?`<p class="duplicate-warning" role="status">${totals.records} ${text('savedRecords')} · ${totals.duplicates} ${text('extraRecords')}. ${text('duplicateWarning')}</p>`:'')
-    + `<div class="actions">${`<button type="button" class="refresh-icon" data-action="refreshCatalogue" aria-label="${text('refreshCatalogue')}" title="${text('refreshCatalogue')}" ${s.configLoading?'disabled aria-busy="true"':''}><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${filters(s,list,true)}`
+    + `<div class="actions">${`<button type="button" class="refresh-icon" data-action="refreshCatalogue" aria-label="${text('refreshCatalogue')}" title="${text('refreshCatalogue')}" ${s.configLoading?'disabled aria-busy="true"':''}><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`}${btn('import')}${btn('exportCsv','exportCatalogueCsv')}${btn('exportExcel','exportCatalogueExcel','','primary')}${fb&&!master&&!s.archived?btn('checkDuplicates','checkDuplicates','','quiet'):''}${btn(s.archived ? 'catalogue' : 'archived','toggleArchive','','quiet')}</div>${locationNav}${equipmentNav}${filters(s,list,true)}`
     + (fb&&!s.archived?`<p class="muted">${text('knownValueOnly')}</p>`:'')
     + `<div id="catalogue-results">${pagination}`
     + sections.filter(section=>!fb||section.items.length||section.id===selected).map(section=>{const items=section.items;const count=fb?stockTotals(list.filter(p=>p.section===section.id)).unique:items.length;return `<section><div class="heading"><h2>${s.archived?text('archived'):section.unassigned?text('unassignedProducts'):esc(section.name)}</h2><span>${s.archived&&fb?products.length:count} ${text('products')}</span></div><div class="product-grid">${cards(items)}</div>${items.length?'':empty(s.barcodeSearch?'barcodeNotFound':'noProducts')}</section>`;}).join('')+pagination+'</div>'

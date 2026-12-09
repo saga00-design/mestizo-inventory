@@ -8,7 +8,7 @@ import { parseInventory, parseMasterFile, csv, download } from './spreadsheets.j
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
-import { preferredRestaurant } from './catalogue-display.js';
+import { preferredRestaurant, selectedEquipment, equipmentMatches } from './catalogue-display.js';
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
 import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from './fb-stock.js';
 import { masterMode, masterId, projectStock } from './master-stock.js';
@@ -40,7 +40,7 @@ const state = {
   months: [], parts: [], products: [], departments: [], sections: [], staff: [], staffNames: [],
   counts: new Map(), baselines: new Map(), productBaselines: new Map(), previous: null,
   report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportQuery:'', reportSort:{key:'product',direction:'asc'}, reportLoading:false, search: '', barcodeSearch:'', category: '', archived: false,
-  configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', cataloguePage:0,
+  configLoading:false, configError:'', configVerified:false, profileError:'', locationFilter:'', equipmentFilter:'', cataloguePage:0,
 };
 let stopMonths, stopSections, stopPart, stopCounts, scanControls, noticeTimer;
 let restaurantVersion = 0, accountVersion = 0, configVersion = 0;
@@ -106,7 +106,7 @@ function clearRestaurant() {
   Object.assign(state, {
     rid: '', tab: 'dashboard', month: '', manage: false, months: [], parts: [],
     departments: [], sections: [], staff: [], staffNames: [], products: [], report: null, reportMonth: '', reportFilter:'all', reportDepartment:'', reportSection:'', reportCodeFilter:'all', reportQuery:'', reportSort:{key:'product',direction:'asc'}, reportLoading:false,
-    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', cataloguePage:0,
+    archived: false, productBaselines: new Map(), configLoading:false, configError:'', configVerified:false, locationFilter:'', equipmentFilter:'', cataloguePage:0,
   });
 }
 function fbActive(){return isFB(state.profile?.restaurants.find(r=>r.id===state.rid));}
@@ -125,7 +125,7 @@ async function refreshConfiguration() {
     const projected=projectStock(products,baselines,sections);
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
       staff,staffNames,products:projected.products,productBaselines:projected.quantities,configVerified:true});
-    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);
+    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);else state.equipmentFilter=selectedEquipment(state.sections,state.products,state.equipmentFilter);
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -275,7 +275,7 @@ function openVisual(target){
  if(target==='spot'&&form)products=state.products.filter(p=>!form.elements.spotLocation.value||p.section===form.elements.spotLocation.value);
  else if(target.startsWith('invoice:')&&form)products=state.products.filter(p=>!form.elements.invoiceLocation.value||p.section===form.elements.invoiceLocation.value);
  else if(target==='search'&&state.tab==='dashboard'&&state.part)products=state.part.items;
- else if(target==='search'&&state.tab==='catalogue'&&state.manage){const section=fbActive()?selectedLocation(state.sections,state.products,state.locationFilter):'';products=state.products.filter(p=>!p.archived&&(!section||p.section===section));}
+ else if(target==='search'&&state.tab==='catalogue'&&state.manage){const fb=fbActive(),section=fb?selectedLocation(state.sections,state.products,state.locationFilter):selectedEquipment(state.sections,state.products,state.equipmentFilter);products=state.products.filter(p=>!p.archived&&(fb?(!section||p.section===section):equipmentMatches(p,section,state.sections)));}
  else return;
  products=products.filter(p=>!p.archived&&usablePhoto(p.photo));
  if(!products.length){notify('visualNoPhotos');return;}
@@ -626,6 +626,7 @@ async function handleAction(action, value) {
       });
       break;
     }
+    case 'equipmentFilter': if(!fbActive()){state.equipmentFilter=selectedEquipment(state.sections,state.products,value);clearFilters();render();}break;
     case 'locationFilter': state.locationFilter=selectedLocation(state.sections,state.products,value);clearFilters();render();break;
     case 'cataloguePage': state.cataloguePage=Math.max(0,Number(value)||0);render();document.getElementById('catalogue-results')?.scrollIntoView({block:'start'});break;
     case 'switchInventory': {
