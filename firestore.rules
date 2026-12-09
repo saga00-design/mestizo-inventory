@@ -247,11 +247,20 @@ service cloud.firestore {
           && request.resource.data.date is string && request.resource.data.date.matches(request.resource.data.month + '-[0-9]{2}')
           && request.resource.data.evidence is string && request.resource.data.evidence.size() <= 85000
           && matchesPick(request.resource.data);
+        function approvedLedger(d) {
+          let ledgerId = 'breakage-' + id;
+          let row = getAfter(/databases/$(database)/documents/restaurants/$(rid)/stockLedger/$(ledgerId)).data;
+          return row.kind == 'breakage' && row.month == d.month && row.date == d.date
+            && row.updatedAt == request.time && row.updatedBy == uid() && row.lines.size() == 1
+            && row.lines[0].productId == d.productId && row.lines[0].masterId == d.masterId
+            && row.lines[0].section == d.section && row.lines[0].quantity == d.quantity
+            && row.lines[0].recordedBy == d.updatedBy && row.lines[0].breakageReason == d.reason;
+        }
         allow update: if manager(rid) && resource.data.status == 'pending'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt'])
           && request.resource.data.status in ['approved','rejected']
           && request.resource.data.reviewedBy == uid() && request.resource.data.reviewedAt == request.time
-          && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/restaurants/$(rid)/stockLedger/$('breakage-' + id)));
+          && (request.resource.data.status == 'rejected' || approvedLedger(resource.data));
       }
       match /stockLedger/{id} {
         allow read: if manager(rid);

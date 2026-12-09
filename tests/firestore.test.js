@@ -286,3 +286,29 @@ test('227-product stock section is permitted; price and baseline snapshot stays 
 test('only venue managers can store par targets and verified GP inputs',async()=>{const par=restaurant+'/parLevels/mezcal',gp=restaurant+'/monthlyGP/2026-12';await assertSucceeds(setDoc(doc(manager(),par),{level:12,unit:'bottle',...stamp('manager')}));await assertFails(setDoc(doc(manager(),par),{level:-1,unit:'bottle',...stamp('manager')}));await assertFails(getDoc(doc(user('employee'),par)));await assertFails(getDoc(doc(user('other'),par)));const values={opening:100,purchases:50,closing:80,sales:300,confirmed:true};await assertSucceeds(setDoc(doc(manager(),gp),{...values,...stamp('manager')}));await assertFails(setDoc(doc(user('employee'),gp),{...values,...stamp('employee')}));await assertFails(setDoc(doc(manager(),gp),{...values,confirmed:false,...stamp('manager')}));});
 
 test('staff report names do not grant access; only admin can set them',async()=>{const path=restaurant+'/staffNames/admin';await assertSucceeds(setDoc(doc(user('admin'),path),{name:'Admin name',...stamp('admin')}));await assertSucceeds(getDoc(doc(manager(),path)));await assertFails(setDoc(doc(manager(),path),{name:'Other',...stamp('manager')}));await assertFails(getDoc(doc(user('employee'),path)));});
+
+
+test('staff breakage requests stay private and pending until an authorised ledger approval',async()=>{
+ const pick=restaurant+'/breakageCatalog/mezcal',request=restaurant+'/breakageRequests/test',ledger=restaurant+'/stockLedger/breakage-test',employee=user('employee'),mgr=manager();
+ const fields={productId:'mezcal',masterId:'',section:'bar',location:'Bar',name:'Mezcal',unit:'each',category:'glass',barcode:'',photo:''};
+ await assertFails(setDoc(doc(employee,pick),fields));
+ await assertFails(setDoc(doc(mgr,pick),{...fields,quantity:20}));
+ await assertSucceeds(setDoc(doc(mgr,pick),fields));
+ await assertSucceeds(getDoc(doc(employee,pick)));
+ await assertFails(getDoc(doc(user('other'),pick)));
+ const pending={productId:'mezcal',masterId:'',section:'bar',name:'Mezcal',unit:'each',quantity:2,reason:'washing',note:'',date:'2026-12-09',month:'2026-12',evidence:'',status:'pending',...stamp('employee')};
+ await assertFails(setDoc(doc(employee,request),{...pending,status:'approved'}));
+ await assertFails(setDoc(doc(employee,request),{...pending,name:'Wrong'}));
+ await assertSucceeds(setDoc(doc(employee,request),pending));
+ await assertSucceeds(getDoc(doc(employee,request)));
+ await assertFails(getDoc(doc(user('second'),request)));
+ await assertFails(getDoc(doc(employee,restaurant+'/products/mezcal')));
+ const review={status:'approved',reviewedAt:serverTimestamp(),reviewedBy:'manager'};
+ await assertFails(updateDoc(doc(employee,request),review));
+ await assertFails(updateDoc(doc(mgr,request),review));
+ const line={productId:'mezcal',masterId:'',section:'bar',name:'Mezcal',unit:'each',quantity:2,recordedBy:'employee',breakageReason:'washing'};
+ const fieldsLedger={kind:'breakage',date:'2026-12-09',month:'2026-12',supplier:'',invoiceNumber:'',note:'',lines:[line],net:0,...stamp('manager')};
+ await assertFails(setDoc(doc(employee,ledger),{...fieldsLedger,...stamp('employee')}));
+ const batch=writeBatch(mgr);batch.set(doc(mgr,ledger),fieldsLedger);batch.update(doc(mgr,request),review);await assertSucceeds(batch.commit());
+ await assertFails(updateDoc(doc(mgr,request),{status:'rejected',reviewedAt:serverTimestamp(),reviewedBy:'manager'}));
+});

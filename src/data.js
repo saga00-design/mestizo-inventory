@@ -8,7 +8,7 @@ import { stepQuantity } from './quick-quantity.js';
 import { validMonth } from './stock-ledger.js';
 import { checkMappings, lookupSupplierCode } from './supplier-codes.js';
 import {breakageCatalog,breakageLedger} from './breakage.js';
-import { equipmentMode,migrationPlan } from './equipment-locations.js';
+import { equipmentMode,migrationPlan,barIds } from './equipment-locations.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -119,7 +119,8 @@ export async function publishBreakageCatalog(rid){
  const [products,sections,baselines,existing]=await Promise.all(['products','sections','baselines','breakageCatalog'].map(n=>listRestaurantConfirmed(rid,n)));
  const rows=breakageCatalog(projectStock(products,baselines,sections).products,sections);
  const old=new Map(existing.map(({id,...fields})=>[id,fields])),ids=new Set(rows.map(r=>r.id));
- const changes=rows.filter(r=>JSON.stringify(old.get(r.id))!==JSON.stringify(r.fields)).map(r=>({id:r.id,fields:r.fields}));
+ const equal=(a,b)=>a&&Object.keys(a).length===Object.keys(b).length&&Object.keys(b).every(k=>a[k]===b[k]);
+ const changes=rows.filter(r=>!equal(old.get(r.id),r.fields)).map(r=>({id:r.id,fields:r.fields}));
  for(const id of old.keys())if(!ids.has(id))changes.push({id});
  for(let i=0;i<changes.length;i+=100){const batch=writeBatch(db);for(const r of changes.slice(i,i+100)){const target=ref(restaurant(rid,'breakageCatalog',r.id));if(r.fields)batch.set(target,r.fields);else batch.delete(target);}await batch.commit();}
  return rows.length;
@@ -177,7 +178,7 @@ export const getCounts = (rid, month, id, round) => read(count(rid, month, id, r
 export function newId() { return crypto.randomUUID(); }
 export function saveRestaurant(rid, name) {
   const batch = writeBatch(db);
-  batch.set(ref(restaurant(rid)), { name, ...stamp() });
+  batch.set(ref(restaurant(rid)), { name, ...stamp() }, {merge:true});
   audit(rid, batch, { kind: 'configuration', entity: 'restaurant', target: rid });
   return batch.commit();
 }
@@ -250,11 +251,13 @@ export function saveConfig(rid, groupName, id, fields) {
 }
 export async function saveProduct(rid, id, fields, baseline) {
   if(fields.supplierCodes?.length)checkMappings(await listRestaurantConfirmed(rid,'products'),id,fields.supplierCodes);
-  const batch = writeBatch(db);
-  batch.set(ref(restaurant(rid, 'products', id)), { ...fields, ...stamp() });
-  if (baseline !== undefined) batch.set(ref(restaurant(rid, 'baselines', id)), { quantity: baseline, ...stamp() });
-  audit(rid, batch, { kind: 'catalogue', target: id });
-  return batch.commit();
+  return runTransaction(db,async tx=>{
+    const root=await tx.get(ref(restaurant(rid))),target=ref(restaurant(rid,'products',id)),old=await tx.get(target);
+    if(equipmentMode(root.data())){const part=await tx.get(ref(restaurant(rid,'sections',fields.section)));if(isMaster(old.data())||barIds.includes(fields.section)||!part.exists()||part.data().archived)throw Error('equipmentMasterImport');}
+    tx.set(target,{...fields,...stamp()});
+    if(baseline!==undefined)tx.set(ref(restaurant(rid,'baselines',id)),{quantity:baseline,...stamp()});
+    audit(rid,tx,{kind:'catalogue',target:id});
+  });
 }
 // Read the latest server value inside a transaction so simultaneous clicks
 // from different devices cannot overwrite each other's adjustments.
@@ -311,7 +314,11 @@ export async function importProducts(rid, rows, progress=()=>{}, shouldStop=()=>
         slice.forEach((row,index)=>{if(!existing[index].exists())write(tx,row);});
       });
     }else{
-      const batch=writeBatch(db);for(const row of slice)write(batch,row);await batch.commit();
+      await runTransaction(db,async tx=>{
+        const root=await tx.get(ref(restaurant(rid)));
+        if(equipmentMode(root.data())){const existing=await Promise.all(slice.map(row=>tx.get(ref(restaurant(rid,'products',row.id))))),parts=await Promise.all([...new Set(slice.map(row=>row.fields.section))].map(id=>tx.get(ref(restaurant(rid,'sections',id)))));if(existing.some(s=>isMaster(s.data()))||slice.some(r=>barIds.includes(r.fields.section))||parts.some(s=>!s.exists()||s.data().archived))throw Error('equipmentMasterImport');}
+        for(const row of slice)write(tx,row);
+      });
     }
     progress(Math.min(i+20,rows.length),rows.length);
   }
@@ -457,7 +464,8 @@ export async function importMasterProducts(rid,rows,progress=()=>{},shouldStop=(
 }
 export async function migrateEquipmentLocations(rid){
  if(!navigator.onLine)throw Error('onlineRequired');
- const [products,sections,baselines,sessions]=await Promise.all(['products','sections','baselines','sessions'].map(x=>listRestaurantConfirmed(rid,x)));
+ const [products,sections,baselines,sessions,requests]=await Promise.all(['products','sections','baselines','sessions','breakageRequests'].map(x=>listRestaurantConfirmed(rid,x)));
+ if(requests.some(r=>r.status==='pending'))throw Error('equipmentPendingBreakage');
  if(sessions.some(s=>s.status==='open'))throw Error('equipmentOpenSession');
  const plan=migrationPlan(products,sections,baselines);
  await runTransaction(db,async tx=>{

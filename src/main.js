@@ -518,7 +518,7 @@ async function refreshReport(month=state.reportMonth||state.month||state.default
 }
 function exportConsumption(){
  const r=state.report;if(!state.manage||!r)throw Error('permission');
- const fields=['section','name','currentBarcode','supplierCode','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','current','difference','consumption','wasted','broken','unclassified','status'];
+ const fields=['section','name','currentBarcode','supplierCode','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','expectedStock','current','difference','consumption','wasted','broken','unclassified','status'];
  download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...attachCodes(r.rows,state.products).map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
 }
 async function showActivity() {
