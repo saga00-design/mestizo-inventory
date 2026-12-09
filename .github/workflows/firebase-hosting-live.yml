@@ -1,0 +1,47 @@
+name: Deploy Mestizo Inventory
+on:
+  push:
+    branches: [inventory-development]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mestizo-inventory-live
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/inventory-development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_AUTH_DOMAIN: mestizo-inventory.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: mestizo-inventory
+      VITE_USE_EMULATORS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Check production configuration
+        run: |
+          test -n "$VITE_FIREBASE_API_KEY" && test -n "$VITE_FIREBASE_APP_ID" || { echo "::error::Set Firebase browser configuration secrets first."; exit 1; }
+      - run: npm ci
+      - name: Run unit tests (no live database)
+        run: |
+          mapfile -t tests < <(find tests -maxdepth 1 -name '*.test.js' ! -name 'firestore.test.js' | sort)
+          node --test "${tests[@]}"
+      - run: npm run build
+      - name: Publish Hosting only
+        env:
+          FIREBASE_DEPLOY_KEY: ${{ secrets.FIREBASE_HOSTING_DEPLOY_KEY }}
+        run: |
+          test -n "$FIREBASE_DEPLOY_KEY" || { echo "::error::Configure the dedicated Hosting deployment credential first."; exit 1; }
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/firebase-hosting-XXXXXX.json")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$FIREBASE_DEPLOY_KEY" > "$key"
+          unset FIREBASE_DEPLOY_KEY
+          GOOGLE_APPLICATION_CREDENTIALS="$key" ./node_modules/.bin/firebase deploy --project mestizo-inventory --only hosting --non-interactive
