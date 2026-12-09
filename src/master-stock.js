@@ -56,7 +56,7 @@ export function masterEdit(old,fields,section,quantity,cost,supplier){
  if(quantity===undefined)delete loc.quantity;else loc.quantity=quantity;
  if(cost===undefined)delete loc.costPrice;else loc.costPrice=cost;
  locations[section]=loc;
- return {...fields,stockModel:'master-v1',locations};
+ return {...(old?.legacyEquipmentSection?{legacyEquipmentSection:old.legacyEquipmentSection}:{}),...(typeof old?.legacyCombinedQuantity==='number'?{legacyCombinedQuantity:old.legacyCombinedQuantity}:{}),...fields,stockModel:'master-v1',locations};
 }
 
 // Never silently mix the old per-location drinks ledger with the master catalogue.

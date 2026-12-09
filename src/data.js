@@ -8,6 +8,7 @@ import { stepQuantity } from './quick-quantity.js';
 import { validMonth } from './stock-ledger.js';
 import { checkMappings, lookupSupplierCode } from './supplier-codes.js';
 import {breakageCatalog,breakageLedger} from './breakage.js';
+import { equipmentMode,migrationPlan } from './equipment-locations.js';
 import {
   connectAuthEmulator, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'firebase/auth';
@@ -454,6 +455,27 @@ export async function importMasterProducts(rid,rows,progress=()=>{},shouldStop=(
  }
  return {added,skipped};
 }
+export async function migrateEquipmentLocations(rid){
+ if(!navigator.onLine)throw Error('onlineRequired');
+ const [products,sections,baselines,sessions]=await Promise.all(['products','sections','baselines','sessions'].map(x=>listRestaurantConfirmed(rid,x)));
+ if(sessions.some(s=>s.status==='open'))throw Error('equipmentOpenSession');
+ const plan=migrationPlan(products,sections,baselines);
+ await runTransaction(db,async tx=>{
+  const root=ref(restaurant(rid)),venue=await tx.get(root);if(!venue.exists()||isFB(venue.data())||equipmentMode(venue.data()))throw Error('equipmentLocationConflict');
+  const refs=[ref(restaurant(rid,'sections',plan.old.id)),...plan.sections.map(s=>ref(restaurant(rid,'sections',s.id))),...plan.converted.map(p=>ref(restaurant(rid,'products',p.id))),...sessions.map(s=>ref(session(rid,s.id)))];
+  const snapshots=await Promise.all(refs.map(r=>tx.get(r)));
+  if(!snapshots[0].exists()||snapshots[0].data().archived||snapshots.slice(1,4).some(s=>s.exists()))throw Error('equipmentLocationConflict');
+  const current=snapshots.slice(4,4+plan.converted.length);
+  if(current.some(s=>!s.exists()||s.data().section!==plan.old.id||s.data().stockModel||JSON.stringify(s.data().updatedAt)!==JSON.stringify(products.find(p=>p.id===s.id).updatedAt)))throw Error('equipmentLocationConflict');
+  if(snapshots.slice(4+plan.converted.length).some(s=>s.data()?.status==='open'))throw Error('equipmentOpenSession');
+  tx.update(root,{stockModel:'master-v1',equipmentLocations:'bar-locations-v1',...stamp()});
+  tx.update(refs[0],{archived:true,...stamp()});
+  for(const {id,...fields} of plan.sections)tx.set(ref(restaurant(rid,'sections',id)),{...fields,...stamp()});
+  for(const row of plan.converted)tx.set(ref(restaurant(rid,'products',row.id)),{...row.fields,...stamp()});
+  audit(rid,tx,{kind:'configuration',entity:'restaurant',target:rid,operation:'splitEquipmentLocations'});
+ });
+ return plan.converted.length;
+}
 export async function saveMasterProduct(rid,id,fields,section,quantity,cost,supplier,creating){
  const products=await listRestaurantConfirmed(rid,'products');
  checkMappings(products,id,fields.supplierCodes||[]);
@@ -483,6 +505,8 @@ export async function createSession(rid, month, plans) {
   }
   await runTransaction(db, async transaction => {
     const monthly = ref(session(rid, month));
+    const root=await transaction.get(ref(restaurant(rid)));
+    if(equipmentMode(root.data())){const parts=await Promise.all(plans.map(p=>transaction.get(ref(restaurant(rid,'sections',p.id)))));if(parts.some(p=>!p.exists()||p.data().archived))throw Error('equipmentLocationConflict');}
     if ((await transaction.get(monthly)).exists()) throw new Error('duplicateMonth');
     const event = audit(rid, transaction, { kind: 'session', session: month, status: 'open' });
     transaction.set(monthly, {

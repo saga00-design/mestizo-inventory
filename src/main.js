@@ -12,6 +12,7 @@ import { preferredRestaurant, selectedEquipment, equipmentMatches } from './cata
 import { isFB, venueId, inventoryFor, venueWorkspace } from './inventory-workspaces.js';
 import { drinkSections, valueOf, fbFields, selectedLocation, stockNumber } from './fb-stock.js';
 import { masterMode, masterId, projectStock } from './master-stock.js';
+import {equipmentMode,barIds,combinedEquipment} from './equipment-locations.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
@@ -111,6 +112,7 @@ function clearRestaurant() {
   });
 }
 function fbActive(){return isFB(state.profile?.restaurants.find(r=>r.id===state.rid));}
+function equipmentActive(){return equipmentMode(state.profile?.restaurants.find(r=>r.id===state.rid));}
 function masterActive(){return masterMode(state.profile?.restaurants.find(r=>r.id===state.rid));}
 async function refreshConfiguration() {
   const { rid, manage } = state;
@@ -126,7 +128,7 @@ async function refreshConfiguration() {
     const projected=projectStock(products,baselines,sections);
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
       staff,staffNames,products:projected.products,productBaselines:projected.quantities,configVerified:true});
-    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);else state.equipmentFilter=selectedEquipment(state.sections,state.products,state.equipmentFilter);
+    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);else if(state.equipmentFilter!=='__bar_total__'||!equipmentActive())state.equipmentFilter=selectedEquipment(state.sections,state.products,state.equipmentFilter);
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -682,6 +684,9 @@ async function handleAction(action, value) {
       });
       break;
     }
+    case 'splitEquipment': {if(!state.profile?.admin||fbActive()||equipmentActive())throw Error('permission');online();if(!confirm(t('splitEquipmentConfirm')))break;const rid=state.rid,version=restaurantVersion,account=accountVersion;await db.migrateEquipmentLocations(rid);if(version!==restaurantVersion||account!==accountVersion)return;const profile=await db.loadProfile(state.user);if(version!==restaurantVersion||account!==accountVersion)return;state.profile=profile;state.equipmentFilter='';await refreshConfiguration();notify('splitEquipmentDone');break;}
+    case 'equipmentCombined': {if(!state.manage||!equipmentActive())throw Error('permission');state.equipmentFilter='__bar_total__';clearFilters();render();break;}
+    case 'exportEquipmentCombined': {if(!state.manage||!equipmentActive())throw Error('permission');const rows=combinedEquipment(state.products,state.productBaselines);const records=rows.map(x=>({...x,section:'Bar inventory total',previous:x.total,bar1:x.values['bar-1'],bar2:x.values['bar-2'],bodega:x.values['bodega-esquina'],combined:x.total,legacyCombined:x.legacy}));download(state.rid+'-equipment-locations.xlsx',makeWorkbook(records,{equipmentCombined:true}),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');break;}
     case 'equipmentFilter': if(!fbActive()){state.equipmentFilter=selectedEquipment(state.sections,state.products,value);clearFilters();render();}break;
     case 'locationFilter': state.locationFilter=selectedLocation(state.sections,state.products,value);clearFilters();render();break;
     case 'cataloguePage': state.cataloguePage=Math.max(0,Number(value)||0);render();document.getElementById('catalogue-results')?.scrollIntoView({block:'start'});break;
@@ -821,12 +826,13 @@ async function handleForm(kind, values) {
         const {section,location,...shared}=fields;
         await db.saveMasterProduct(rid,old?.masterId||masterId(fields.name),shared,section,baseline,stockNumber(values.costPrice),values.supplier,!old);
       }else{
-        if(fbActive())Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
+        if(fbActive()||values.costPrice!==undefined)Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
         await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
       }
       break;
     }
     case 'camdenImport': {
+      if(equipmentActive())throw Error('equipmentMasterImport');
       if (!state.profile?.admin || isFB(state.profile.restaurants.find(r=>r.id===state.rid))) throw new Error('permission');
       let pack;
       try { pack = await readCamden(values.sheet); } catch { throw new Error('importInvalid'); }
@@ -893,8 +899,9 @@ async function handleForm(kind, values) {
       try {
         const proposed=fb?[...state.sections,...drinkSections.filter(d=>!state.sections.some(s=>s.name.toLowerCase()===d.name.toLowerCase()))]:state.sections;
         rows=await parseInventory(values.sheet,proposed,state.products,values.defaultSection,fb);
+        if(equipmentActive()&&rows.some(r=>barIds.includes(r.fields.section)))throw Error('equipmentMasterImport');
       }
-      catch { throw new Error('importInvalid'); }
+      catch (error) { throw new Error(error.message==='equipmentMasterImport'?'equipmentMasterImport':'importInvalid'); }
       if (!confirm(`${t('importConfirm')} (${rows.length})`)) return;
       total=rows.length;
       const activeAccount=accountVersion, activeRestaurant=restaurantVersion;
