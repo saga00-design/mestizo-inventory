@@ -22,6 +22,10 @@ export function ledgerEntry(v,products){
  const lines=indices.map(i=>{const p=item(v['product_'+i]),code=clean(v['supplier_code_'+i]),mode=v['pack_mode_'+i]||'unit';let pack=1;if(!['unit','pack'].includes(mode))throw Error('supplierCodeInvalid');if(code){const matches=lookupSupplierCode(products,supplier,code,p.section);if(matches.length!==1||matches[0].product.id!==p.id)throw Error('supplierCodeInvalid');if(mode==='pack')pack=matches[0].mapping.packSize;}else if(mode==='pack')throw Error('supplierCodeInvalid');const converted=invoiceConversion(number(v['qty_'+i]),number(v['cost_'+i],true),pack);return {...line(p,converted.quantity),...converted,...(code?{supplierCode:code}:{})};});
  return {id,fields:{kind,date,month,supplier,invoiceNumber,note,lines,net:Math.round(lines.reduce((s,l)=>s+l.lineNet,0)*100)/100}};
  }
+ if(kind==='spot'&&Array.isArray(v.spotLines)){
+  if(!v.spotLines.length||v.spotLines.length>50||new Set(v.spotLines.map(l=>l.id)).size!==v.spotLines.length)throw Error('ledgerInvalid');
+  return {fields:{kind,date,month,supplier:'',invoiceNumber:'',note,lines:v.spotLines.map(l=>line(item(l.id),l.quantity,true)),net:0}};
+ }
  const a=item(v.source),lines=[line(a,v.quantity,kind==='spot')];
  if(kind==='transfer'){const b=item(v.destination);if(!a.masterId||a.masterId!==b.masterId||a.section===b.section)throw Error('transferInvalid');lines.push(line(b,v.quantity));}
  else if(kind!=='spot'&&!note)throw Error('ledgerInvalid');
