@@ -280,6 +280,8 @@ const strings = {
   grossProfit: ["Gross profit","Beneficio bruto","कुल नाफा"],
   gpMargin: ["GP %","Margen %","नाफा %"],
   costPercent: ["Cost %","Coste %","लागत %"],
+  barwareCount: ["Barware","Utensilios de bar","बार सामग्री"],
+  kitchenwareCount: ["Kitchenware","Utensilios de cocina","भान्सा सामग्री"],
   kitchenware: ["Kitchen Inventory","Inventario de cocina","भान्सा सूची"],
   barInventory: ["Bar Inventory","Inventario de bar","बार सूची"],
   stockTargets: ["Stock targets","Objetivos de stock","मौज्दात लक्ष्य"],
