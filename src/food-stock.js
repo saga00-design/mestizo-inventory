@@ -15,7 +15,8 @@ export function parseFoodRows(range){
   if(!area||!unit||!x.cost||!Number.isFinite(cost)||cost<0||cost>1000000||name.length>120||seen.has(id))throw Error('foodImportInvalid');
   seen.add(id);
   // This is catalogue setup, never a physical stock observation.
-  result.push({id,fields:{name,category:area.name,unit,section:area.id,location:'Bodega Esquina',costPrice:cost,barcode:'',photo:'',notes:'',supplier:'',archived:false}});
+  const category=x.category||area.name;if(category.length>80)throw Error('foodImportInvalid');
+  result.push({id,fields:{name,category,unit,section:area.id,location:'Bodega Esquina',costPrice:cost,barcode:'',photo:'',notes:'',supplier:'',archived:false}});
  }
  if(!result.length)throw Error('foodImportInvalid');return result;
 }
