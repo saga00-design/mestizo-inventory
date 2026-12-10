@@ -77,8 +77,8 @@ export function dashboard(s) {
     <strong>${monthly.approvalCount} / ${monthly.required.length} <small>${text('sectionsApproved')}</small></strong></div>
     ${badge(monthly.status)}<progress max="100" value="${progress}" aria-label="${text('completion')}"></progress></section>
     ${s.manage && monthly.status === 'open' && progress === 100 ? btn('finalise', 'finalise', '', 'primary') : ''}
-    <div class="cards">${(equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&!s.barCountGroup?[...s.parts.filter(p=>!barIds.includes(p.id)),{id:"__bar_group__",name:t("barInventory"),department:"",status:s.parts.filter(p=>barIds.includes(p.id)).every(p=>p.status==="approved")?"approved":s.parts.some(p=>barIds.includes(p.id)&&p.status!=="notStarted")?"inProgress":"notStarted",items:[]}]:s.barCountGroup?s.parts.filter(p=>barIds.includes(p.id)):s.parts).map(part => `<article class="card section-card">
-      <span class="eyebrow">${esc(part.department)}</span><h2>${esc(part.name)}</h2>${badge(part.status)}
+    <div class="cards">${(equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&!s.barCountGroup?[...s.parts.filter(p=>!barIds.includes(p.id)),{id:"__bar_group__",name:t("barwareCount"),department:"",status:s.parts.filter(p=>barIds.includes(p.id)).every(p=>p.status==="approved")?"approved":s.parts.some(p=>barIds.includes(p.id)&&p.status!=="notStarted")?"inProgress":"notStarted",items:[]}]:s.barCountGroup?s.parts.filter(p=>barIds.includes(p.id)):s.parts).map(part => `<article class="card section-card">
+      <span class="eyebrow">${esc(part.department)}</span><h2>${esc(part.id==="__bar_group__"?part.name:equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&/kitchen inventory/i.test(part.name)?t("kitchenwareCount"):part.name)}</h2>${badge(part.status)}
       <p>${part.id==="__bar_group__"?"Bar 1 · Bar 2 · Bodega Esquina":sectionLabel(part,s.staff,s.user.uid)+" · "+part.items.length+" "+text("product")}</p>
       ${btn('view', 'section', part.id, 'primary')}</article>`).join('')}</div>
     ${s.barCountGroup?btn('back','barCountGroup',''):''}${s.parts.length ? '' : empty('noSections')}${newMonth}`;
@@ -99,7 +99,8 @@ function countView(s, monthly) {
   const items = part.items.filter(item => (!s.visualProductId||item.id===s.visualProductId)&&matches(item, s.search,s.barcodeSearch) && (!s.category || s.category === item.category));
   const staffOpts = opts(s.staff, part.assignee);
   const expected = `<input type="hidden" name="expectedStatus" value="${esc(part.status)}"><input type="hidden" name="expectedRound" value="${esc(part.round)}">`;
-  return `${btn('back', 'back', '', 'quiet')}<div class="heading"><div><div class="eyebrow">${esc(part.department)}</div><h1>${esc(part.name)}</h1></div>${badge(part.status)}</div>
+  return `${btn('back', 'back', '', 'quiet')}<div class="heading"><div><div class="eyebrow">${esc(part.department)}</div><h1>${barIds.includes(part.id)&&equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?text("barwareCount"):esc(part.name)}</h1></div>${badge(part.status)}</div>
+  ${barIds.includes(part.id)&&equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?`<nav class="location-tabs equipment-tabs" aria-label="${text("location")}">${barIds.map(id=>s.parts.find(p=>p.id===id)).filter(Boolean).map(p=>`<button type="button" data-action="barCountLocation" data-value="${esc(p.id)}" ${p.id===part.id?'aria-current="page"':''}><span>${esc(p.name)}</span><strong>${text(p.status)}</strong></button>`).join("")}</nav>`:""}
   <div class="card summary"><div><span>${sectionLabel(part, s.staff, s.user.uid)}</span>
     ${showCounts ? `<strong>${total} / ${part.items.length} <small>${text('counted')}</small></strong>` : ''}
     ${part.reason ? `<p>${text('reason')} · ${esc(part.reason)}</p>` : ''}</div>
