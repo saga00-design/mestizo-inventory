@@ -12,6 +12,7 @@ import { sortReportRows, matchesReportQuery } from './report-sort.js';
 import { displayName, countScope, sectionChoices } from './report-staff.js';
 import {reasons,validEvidence} from './breakage.js';
 import {reportSelection,reportLocations,reportProgressRows} from './unified-report.js';
+import {foodIds,isFoodSection} from './food-stock.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, match => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -74,13 +75,16 @@ export function dashboard(s) {
   if (!monthly) return heading('dashboard',s.manage?btn('spot','spot','','primary'):'') + (s.manage && !s.products.some(p=>!p.archived) ? `<p>${text('catalogueFirst')}</p>${s.profile.admin && !isFB(s.profile.restaurants.find(r=>r.id===s.rid)) ? btn('camdenImport','camdenImport','','primary') : ''}${btn('catalogue','tab','catalogue')}` : newMonth) + empty('noSessions');
   if (s.part) return countView(s, monthly);
   const progress = Math.round(monthly.approvalCount * 100 / monthly.required.length);
+  const fb=isFB(s.profile.restaurants.find(r=>r.id===s.rid));
+  const group=(id,name,parts)=>({id,name,department:'',items:parts.flatMap(p=>p.items),status:parts.every(p=>p.status==='approved')?'approved':parts.some(p=>p.status!=='notStarted')?'inProgress':'notStarted'});
+  const fbGroups=[['__food_group__','foodInventory',s.parts.filter(p=>isFoodSection(p.id))],['__beverage_group__','beverageInventory',s.parts.filter(p=>!isFoodSection(p.id))]].filter(x=>x[2].length).map(([id,name,parts])=>group(id,t(name),parts));
   return heading('dashboard', monthPicker+(s.manage?btn('spot','spot','','primary'):'')) + `<section class="card summary"><div><span>${monthName(monthly.id)}</span>
     <strong>${monthly.approvalCount} / ${monthly.required.length} <small>${text('sectionsApproved')}</small></strong></div>
     ${badge(monthly.status)}<progress max="100" value="${progress}" aria-label="${text('completion')}"></progress></section>
     ${s.manage && monthly.status === 'open' && progress === 100 ? btn('finalise', 'finalise', '', 'primary') : ''}
-    <div class="cards">${(equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&!s.barCountGroup?[...s.parts.filter(p=>!barIds.includes(p.id)),{id:"__bar_group__",name:t("barwareCount"),department:"",status:s.parts.filter(p=>barIds.includes(p.id)).every(p=>p.status==="approved")?"approved":s.parts.some(p=>barIds.includes(p.id)&&p.status!=="notStarted")?"inProgress":"notStarted",items:[]}]:s.barCountGroup?s.parts.filter(p=>barIds.includes(p.id)):s.parts).map(part => `<article class="card section-card">
+    <div class="cards">${(fb?fbGroups:equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&!s.barCountGroup?[...s.parts.filter(p=>!barIds.includes(p.id)),{id:"__bar_group__",name:t("barwareCount"),department:"",status:s.parts.filter(p=>barIds.includes(p.id)).every(p=>p.status==="approved")?"approved":s.parts.some(p=>barIds.includes(p.id)&&p.status!=="notStarted")?"inProgress":"notStarted",items:[]}]:s.barCountGroup?s.parts.filter(p=>barIds.includes(p.id)):s.parts).map(part => `<article class="card section-card">
       ${equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?"":`<span class="eyebrow">${esc(part.department)}</span>`}<h2>${esc(part.id==="__bar_group__"?part.name:equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&/kitchen inventory/i.test(part.name)?t("kitchenwareCount"):part.name)}</h2>${badge(part.status)}
-      <p>${part.id==="__bar_group__"?"Bar 1 · Bar 2 · Bodega Esquina":sectionLabel(part,s.staff,s.user.uid)+" · "+part.items.length+" "+text("product")}</p>
+      <p>${part.id==='__food_group__'?s.parts.filter(p=>isFoodSection(p.id)).map(p=>esc(p.name)).join(' · '):part.id==='__beverage_group__'?s.parts.filter(p=>!isFoodSection(p.id)).map(p=>esc(p.name)).join(' · '):part.id==="__bar_group__"?"Bar 1 · Bar 2 · Bodega Esquina":sectionLabel(part,s.staff,s.user.uid)+" · "+part.items.length+" "+text("product")}</p>
       ${btn('view', 'section', part.id, 'primary')}</article>`).join('')}</div>
     ${s.barCountGroup?btn('back','barCountGroup',''):''}${s.parts.length ? '' : empty('noSections')}${newMonth}`;
 }
@@ -94,6 +98,7 @@ function countView(s, monthly) {
   const part = s.part;
   const active = monthly.status==='open' && ['inProgress', 'recount'].includes(part.status) && part.assignee === s.user.uid;
   const fractional=isFB(s.profile.restaurants.find(r=>r.id===s.rid));
+  const fbParts=fractional?s.parts.filter(p=>isFoodSection(p.id)===isFoodSection(part.id)):[];
   const managerReview = s.manage && monthly.status === 'open' && part.status === 'underReview';
   const showCounts = s.manage || (part.assignee === s.user.uid && ['inProgress','recount','submitted','underReview'].includes(part.status));
   const total = part.items.filter(item => s.counts.has(item.id)).length;
@@ -102,6 +107,7 @@ function countView(s, monthly) {
   const expected = `<input type="hidden" name="expectedStatus" value="${esc(part.status)}"><input type="hidden" name="expectedRound" value="${esc(part.round)}">`;
   return `${btn('back', 'back', '', 'quiet')}<div class="heading"><div><div class="eyebrow">${esc(part.department)}</div><h1>${barIds.includes(part.id)&&equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?text("barwareCount"):esc(part.name)}</h1></div>${badge(part.status)}</div>
   ${barIds.includes(part.id)&&equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?`<nav class="location-tabs equipment-tabs" aria-label="${text("location")}">${barIds.map(id=>s.parts.find(p=>p.id===id)).filter(Boolean).map(p=>`<button type="button" data-action="barCountLocation" data-value="${esc(p.id)}" ${p.id===part.id?'aria-current="page"':''}><span>${esc(p.name)}</span><strong>${text(p.status)}</strong></button>`).join("")}</nav>`:""}
+  ${fractional?`<nav class="location-tabs equipment-tabs">${fbParts.map(p=>`<button type="button" data-action="fbCountLocation" data-value="${esc(p.id)}" ${p.id===part.id?'aria-current="page"':''}>${esc(p.name)}<strong>${text(p.status)}</strong></button>`).join('')}</nav>`:''}
   <div class="card summary"><div><span>${sectionLabel(part, s.staff, s.user.uid)}</span>
     ${showCounts ? `<strong>${total} / ${part.items.length} <small>${text('counted')}</small></strong>` : ''}
     ${part.reason ? `<p>${text('reason')} · ${esc(part.reason)}</p>` : ''}</div>
@@ -153,11 +159,13 @@ export function catalogue(s) {
   const all=s.products.filter(p=>Boolean(p.archived)===s.archived);
   const isBar=p=>barIds.includes(p.section)||s.sections.some(x=>x.id===p.section&&/bar inventory/i.test(x.name));
   const equipmentNav=!fb&&!s.archived?`<nav class="location-tabs equipment-tabs"><button type="button" data-action="equipmentFilter" data-value="__kitchen__" ${!bar?'aria-current="page"':''}>${text('kitchenware')} <strong>${unique(all.filter(p=>!isBar(p))).length} ${text('products')}</strong></button><button type="button" data-action="equipmentFilter" data-value="__bar__" ${bar?'aria-current="page"':''}>${text('barInventory')} <strong>${unique(all.filter(isBar)).length} ${text('products')}</strong></button></nav>`:'';
-  const list=unique(all.filter(p=>fb||s.archived||(bar?isBar(p):!isBar(p))));
+  const food=s.fbCatalogue==='food';
+  const fbNav=fb&&!s.archived?`<nav class="location-tabs equipment-tabs">${['food','beverage'].map(k=>`<button type="button" data-action="fbCatalogue" data-value="${k}" ${(food?'food':'beverage')===k?'aria-current="page"':''}>${text(k==='food'?'foodInventory':'beverageInventory')} <strong>${unique(all.filter(p=>isFoodSection(p.section)===(k==='food'))).length} ${text('products')}</strong></button>`).join('')}</nav>`:'';
+  const list=unique(all.filter(p=>s.archived||(fb?isFoodSection(p.section)===food:(bar?isBar(p):!isBar(p)))));
   const visual=s.products.find(p=>p.id===s.visualProductId);
   const products=list.filter(p=>(!visual||(p.masterId||p.id)===(visual.masterId||visual.id))&&matches(p,s.search,s.barcodeSearch)&&(!s.category||p.category===s.category));
   const page=fb?stockPage([...products].sort((a,b)=>a.name.localeCompare(b.name)),s.cataloguePage):null;
-  const sections=[{name:s.archived?t('archived'):fb?t('fbStock'):t(bar?'barInventory':'kitchenware'),items:page?page.items:products}];
+  const sections=[{name:s.archived?t('archived'):fb?t(food?'foodInventory':'beverageInventory'):t(bar?'barInventory':'kitchenware'),items:page?page.items:products}];
   const totals=stockTotals(s.products);
   const pagination=page&&page.pages>1?`<div class="actions stock-pagination"><button type="button" data-action="cataloguePage" data-value="${page.index-1}" ${page.index===0?'disabled':''}>${text('pagePrevious')}</button><span>${page.start}–${page.end} / ${products.length} · ${text('page')} ${page.index+1}/${page.pages}</span><button type="button" data-action="cataloguePage" data-value="${page.index+1}" ${page.index+1>=page.pages?'disabled':''}>${text('pageNext')}</button></div>`:'';
   const quantityControls=item=>`<p>${text('stockCount')}: <strong>${measure(s.productBaselines.get(item.id))}</strong></p>`;
@@ -167,7 +175,7 @@ export function catalogue(s) {
     <div class="actions">${btn('edit','editProduct',item.id)}${btn(s.archived ? 'restore' : 'archive','archive',item.id,'quiet')}</div></div></article>`).join('');
   return heading('catalogue', btn('addProduct', 'editProduct', '', 'primary'))
     + `<p class="inventory-label">${text(fb?'fbStock':'equipmentStock')}</p><p class="muted">${text(navigator.onLine?'firebaseLoaded':'cachedCatalogue')} · ${unique(all).length} ${text('products')}</p>`
-    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${s.archived?btn('reports','tab','reports'):''}</div>${equipmentNav}${filters(s,list,true)}`
+    + `<div class="actions">${btn('refreshCatalogue','refreshCatalogue')}${s.archived?btn('reports','tab','reports'):''}</div>${equipmentNav}${fbNav}${filters(s,list,true)}`
     + `<div id="catalogue-results">${pagination}${sections.map(section=>`<section><div class="heading"><h2>${esc(section.name)}</h2><span>${products.length} ${text('products')}</span></div><div class="product-grid">${cards(section.items)}</div></section>`).join('')}${pagination}</div>`
     + (products.length?'':empty('noProducts'));
 }
@@ -274,7 +282,7 @@ export function dialogContent(s, kind, id) {
       <div class="split">${field('category',input('category',item.category,'required maxlength="80"'))}
       ${field('unit',input('unit',item.unit,'required maxlength="40"'))}
       ${field('location',input('location',item.location,'maxlength="100"'))}
-      ${item.masterId?`<input type="hidden" name="section" value="${esc(item.section)}"><p>${esc(item.location)} · ${text('masterEditHelp')}</p>`:field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section||(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?s.locationFilter:s.equipmentFilter))}</select>`)}
+      ${item.masterId?`<input type="hidden" name="section" value="${esc(item.section)}"><p>${esc(item.location)} · ${text('masterEditHelp')}</p>`:field('section',`<select name="section" required><option value="">${text('choose')}</option>${opts(s.sections,item.section||(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?(s.fbCatalogue==='food'?s.sections.find(p=>isFoodSection(p.id))?.id:s.locationFilter):s.equipmentFilter))}</select>`)}
       <div class="count-entry"><span>${text('starting')}</span>${countStepper(input('baseline',s.productBaselines.get(id),'type="number" min="0" max="1000000" step="any" inputmode="decimal" aria-label="'+text('starting')+'"'),isFB(s.profile.restaurants.find(r=>r.id===s.rid)),'formQuantityStep','baseline')}</div></div>
       ${`<div class="split">${field('supplier',input('supplier',item.supplier,'maxlength="120"'))}${field('costPrice',input('costPrice',item.costPrice,'type="number" min="0" max="1000000" step="any" inputmode="decimal"'))}</div>`}
       ${item.photo ? `<div class="thumbnail">${photo(item)}</div><label><input type="checkbox" name="removePhoto"> ${text('removePhoto')}</label>` : ''}
@@ -288,7 +296,7 @@ export function dialogContent(s, kind, id) {
       + field('role',`<select name="role">${opts(['employee','manager'].map(id=>({id,name:t(id)})),person?.role)}</select>`)
       + `<div class="actions">${submit()}${id ? btn('remove','removeStaff',id) : ''}</div>`)];
   }
-  if (kind === 'import' && isFB(s.profile.restaurants.find(r=>r.id===s.rid))) return ['import',form(kind,`<p>${text('masterImportHelp')}</p><p class="muted">${text('masterImportVersion')}</p><input name="sheet" required type="file" accept=".csv,.xlsx"><progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p>${submit('import')}`)];
+  if (kind === 'import' && isFB(s.profile.restaurants.find(r=>r.id===s.rid))) return ['import',form(kind,`${field('inventoryType',`<select name="fbImportKind"><option value="beverage">${text('beverageInventory')}</option><option value="food">${text('foodInventory')}</option></select>`)}<p>${text('foodImportHelp')}</p><p class="muted">${text('masterImportHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx"><progress data-import-progress max="1" value="0" hidden></progress><p data-import-status role="status" aria-live="polite"></p>${submit('import')}`)];
   if (kind === 'import') return ['import', form(kind, `<p>${text(isFB(s.profile.restaurants.find(r=>r.id===s.rid))?'fbImportHelp':'importHelp')}</p><input name="sheet" required type="file" accept=".csv,.xlsx">
     ${field('defaultSection',`<select name="defaultSection"><option value="">${text('choose')}</option>${opts(s.sections,'')}</select>`)}
     ${isFB(s.profile.restaurants.find(r=>r.id===s.rid))?`<label><input type="checkbox" name="resume" checked> ${text('importResume')}</label>`:''}

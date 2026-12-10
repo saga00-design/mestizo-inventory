@@ -2,6 +2,7 @@ import Papa from 'papaparse';
 import { fbFields } from './fb-stock.js';
 import { stockIdentity, stableStockId } from './duplicate-stock.js';
 import { parseMasterRows } from './master-stock.js';
+import {parseFoodRows} from './food-stock.js';
 
 const clean = value => String(value ?? '').trim();
 async function readInventoryFile(file){
@@ -13,6 +14,7 @@ async function readInventoryFile(file){
       error: reject,
     }));
 }
+export async function parseFoodFile(file){return parseFoodRows(await readInventoryFile(file));}
 export async function parseMasterFile(file){return parseMasterRows(await readInventoryFile(file));}
 export async function parseInventory(file,sections,products,defaultSection='',fb=false){
   return parseInventoryRows(await readInventoryFile(file),sections,products,defaultSection,fb);

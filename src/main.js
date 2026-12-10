@@ -4,7 +4,8 @@ import { t, language, setLanguage } from './i18n.js';
 import * as view from './views.js';
 import { compressPhoto, lookupBarcode, readLabel, scanVideo, readInvoiceImage } from './media.js';
 import { amount, grossProfit, valuation as stockValuation, replenishment, supplierPrices, invoiceHints } from './report-analysis.js';
-import { parseInventory, parseMasterFile, csv, download } from './spreadsheets.js';
+import {foodAreas,isFoodSection} from './food-stock.js';
+import { parseInventory, parseMasterFile, parseFoodFile, csv, download } from './spreadsheets.js';
 import { readCamden } from './camden-import.js';
 import { exportRows, makeZip } from './inventory-export.js';
 import { makeWorkbook } from './excel-export.js';
@@ -329,7 +330,7 @@ function openVisual(target){
  else if(target==='spot'&&form)products=spotProducts().filter(p=>!spotState(form)?.section||p.section===spotState(form).section);
  else if(target.startsWith('invoice:')&&form)products=state.products.filter(p=>!form.elements.invoiceLocation.value||p.section===form.elements.invoiceLocation.value);
  else if(target==='search'&&state.tab==='dashboard'&&state.part)products=state.part.items;
- else if(target==='search'&&state.tab==='catalogue'&&state.manage){const isBar=p=>['bar-1','bar-2','bodega-esquina'].includes(p.section)||state.sections.some(s=>s.id===p.section&&/bar inventory/i.test(s.name));products=state.products.filter(p=>!p.archived&&(fbActive()||isBar(p)===(state.equipmentFilter==='__bar__')));}
+ else if(target==='search'&&state.tab==='catalogue'&&state.manage){const isBar=p=>['bar-1','bar-2','bodega-esquina'].includes(p.section)||state.sections.some(s=>s.id===p.section&&/bar inventory/i.test(s.name));products=state.products.filter(p=>!p.archived&&(fbActive()?isFoodSection(p.section)===(state.fbCatalogue==='food'):isBar(p)===(state.equipmentFilter==='__bar__')));}
  else return;
  products=products.filter(p=>!p.archived&&usablePhoto(p.photo));
  if(!products.length){notify('visualNoPhotos');return;}
@@ -697,6 +698,8 @@ async function handleAction(action, value) {
     case 'exportEquipmentCombined': {if(!state.manage||!equipmentActive())throw Error('permission');const rows=combinedEquipment(state.products,state.productBaselines);const records=rows.map(x=>({...x,section:'Bar inventory total',previous:x.total,bar1:x.values['bar-1'],bar2:x.values['bar-2'],bodega:x.values['bodega-esquina'],combined:x.total,legacyCombined:x.legacy}));download(state.rid+'-equipment-locations.xlsx',makeWorkbook(records,{equipmentCombined:true}),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');break;}
     case 'equipmentFilter': if(!fbActive()){state.equipmentFilter=value;clearFilters();render();}break;
     case 'locationFilter': state.locationFilter=selectedLocation(state.sections,state.products,value);clearFilters();render();break;
+    case 'fbCatalogue': state.fbCatalogue=value;clearFilters();render();break;
+    case 'fbCountLocation': {if(state.pending||writes.size||quantityWrites.size){notify('saving');break;}const p=state.parts.find(p=>p.id===value);if(p&&fbActive()&&isFoodSection(p.id)===isFoodSection(state.part?.id))selectPart(p);break;}
     case 'cataloguePage': state.cataloguePage=Math.max(0,Number(value)||0);render();document.getElementById('catalogue-results')?.scrollIntoView({block:'start'});break;
     case 'switchInventory': {
       if(writes.size){notify('saving');break;}
@@ -720,7 +723,7 @@ async function handleAction(action, value) {
       break;
     }
     case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
-    case 'section': {const part=value==='__bar_group__'?state.parts.find(p=>['bar-1','bar-2','bodega-esquina'].includes(p.id)&&p.assignee===state.user.uid&&['inProgress','recount'].includes(p.status))||['bar-1','bar-2','bodega-esquina'].map(id=>state.parts.find(p=>p.id===id)).find(Boolean):state.parts.find(p=>p.id===value);if(part){state.barCountGroup=false;selectPart(part);}break;}
+    case 'section': {const group=value==='__food_group__'||value==='__beverage_group__'?state.parts.filter(p=>isFoodSection(p.id)===(value==='__food_group__')):null;const part=group?(group.find(p=>p.assignee===state.user.uid&&['inProgress','recount'].includes(p.status))||group[0]):value==='__bar_group__'?state.parts.find(p=>['bar-1','bar-2','bodega-esquina'].includes(p.id)&&p.assignee===state.user.uid&&['inProgress','recount'].includes(p.status))||['bar-1','bar-2','bodega-esquina'].map(id=>state.parts.find(p=>p.id===id)).find(Boolean):state.parts.find(p=>p.id===value);if(part){state.barCountGroup=false;selectPart(part);}break;}
     case 'barCountLocation': {if(state.pending||writes.size||quantityWrites.size){notify('saving');break;}const part=state.parts.find(p=>p.id===value&&['bar-1','bar-2','bodega-esquina'].includes(p.id));if(part&&part.id!==state.part?.id)selectPart(part);break;}
     case 'barCountGroup': state.barCountGroup=false;render();break;
     case 'reportArchive': state.archived=true;state.tab='catalogue';clearFilters();render();break;
@@ -880,6 +883,12 @@ async function handleForm(kind, values) {
       break;
     }
     case 'import': {
+      if(fbActive()&&values.fbImportKind==='food'){
+        if(!state.manage)throw Error('permission');const status=dialog.querySelector('[data-import-status]'),progress=dialog.querySelector('[data-import-progress]');let rows;try{rows=await parseFoodFile(values.sheet);}catch{status.textContent=t('foodImportInvalid');return;}
+        if(!confirm(t('foodImportConfirm')+' ('+rows.length+')'))return;
+        const version=restaurantVersion,account=accountVersion;progress.hidden=false;progress.max=rows.length;progress.value=0;
+        try{const [sections,depts,products]=await Promise.all(['sections','departments','products'].map(k=>db.listRestaurantConfirmed(rid,k)));if(!depts.some(d=>d.id==='food'))await db.saveConfig(rid,'departments','food',{name:'Food',archived:false});for(const area of foodAreas){const old=sections.find(p=>p.id===area.id);if(old&&(old.archived||old.department!=='food'))throw Error('foodImportInvalid');if(!old)await db.saveConfig(rid,'sections',area.id,{name:area.name,department:'food',archived:false});}const existing=new Set(products.map(p=>p.id));const fresh=rows.filter(p=>!existing.has(p.id)&&!products.some(x=>isFoodSection(x.section)&&x.name.trim().toLowerCase()===p.fields.name.trim().toLowerCase()));await db.importProducts(rid,fresh,done=>{progress.value=done+rows.length-fresh.length;status.textContent=progress.value+'/'+rows.length;},()=>version!==restaurantVersion||account!==accountVersion||!dialog.open,true);if(version!==restaurantVersion||account!==accountVersion)return;const confirmed=await db.listRestaurantConfirmed(rid,'products');const found=rows.filter(p=>confirmed.some(x=>!x.archived&&isFoodSection(x.section)&&x.name.trim().toLowerCase()===p.fields.name.trim().toLowerCase())).length;status.textContent=t('importFinished')+' '+found+'/'+rows.length;progress.value=found;state.fbCatalogue='food';await refreshConfiguration();}catch(e){status.textContent=t('importPartial')+' '+(e.code||e.message);if(state.rid===rid)await refreshConfiguration().catch(()=>{});}return;
+      }
       if(fbActive()){
         const status=dialog.querySelector('[data-import-status]'),progress=dialog.querySelector('[data-import-progress]');
         let rows;try{rows=await parseMasterFile(values.sheet);}catch{status.textContent=t('masterImportInvalid');return;}
