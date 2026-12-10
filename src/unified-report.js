@@ -7,7 +7,7 @@ const diff=(a,b)=>known(a)&&known(b)?Math.round((a-b)*1e6)/1e6:undefined;
 export function stockRows(report,products){
  const pars=new Map((report.pars||[]).map(p=>[p.id,p])),latest=new Map((report.replenishment||[]).map(p=>[p.id,p]));
  return attachCodes(report.rows,products).map(row=>{
-  const par=pars.get(row.id),obs=latest.get(row.id),target=par?.unit===row.unit?par.level:undefined;
+  const par=pars.get(row.id),obs=latest.get(row.id),target=par&&par.unit===row.unit&&known(par.level)?par.level:undefined;
   // Replenishment uses the latest physical observation, monthly count remains the basis for ledger consumption.
   const actual=obs&&known(obs.quantity)?obs.quantity:row.current;
   const targetDifference=diff(actual,target);
