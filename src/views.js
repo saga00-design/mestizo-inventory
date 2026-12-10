@@ -78,7 +78,7 @@ export function dashboard(s) {
     ${badge(monthly.status)}<progress max="100" value="${progress}" aria-label="${text('completion')}"></progress></section>
     ${s.manage && monthly.status === 'open' && progress === 100 ? btn('finalise', 'finalise', '', 'primary') : ''}
     <div class="cards">${(equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&!s.barCountGroup?[...s.parts.filter(p=>!barIds.includes(p.id)),{id:"__bar_group__",name:t("barwareCount"),department:"",status:s.parts.filter(p=>barIds.includes(p.id)).every(p=>p.status==="approved")?"approved":s.parts.some(p=>barIds.includes(p.id)&&p.status!=="notStarted")?"inProgress":"notStarted",items:[]}]:s.barCountGroup?s.parts.filter(p=>barIds.includes(p.id)):s.parts).map(part => `<article class="card section-card">
-      <span class="eyebrow">${esc(part.department)}</span><h2>${esc(part.id==="__bar_group__"?part.name:equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&/kitchen inventory/i.test(part.name)?t("kitchenwareCount"):part.name)}</h2>${badge(part.status)}
+      ${equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))?"":`<span class="eyebrow">${esc(part.department)}</span>`}<h2>${esc(part.id==="__bar_group__"?part.name:equipmentMode(s.profile.restaurants.find(r=>r.id===s.rid))&&/kitchen inventory/i.test(part.name)?t("kitchenwareCount"):part.name)}</h2>${badge(part.status)}
       <p>${part.id==="__bar_group__"?"Bar 1 · Bar 2 · Bodega Esquina":sectionLabel(part,s.staff,s.user.uid)+" · "+part.items.length+" "+text("product")}</p>
       ${btn('view', 'section', part.id, 'primary')}</article>`).join('')}</div>
     ${s.barCountGroup?btn('back','barCountGroup',''):''}${s.parts.length ? '' : empty('noSections')}${newMonth}`;
@@ -271,7 +271,7 @@ export function dialogContent(s, kind, id) {
   if (kind === 'editProduct') {
     const item = s.products.find(product => product.id === id) || {};
     const targetItems=item.masterId?s.products.filter(p=>p.masterId===item.masterId):item.id?[item]:[];
-    const targets=targetItems.map((p,i)=>`<input type="hidden" name="target_id_${i}" value="${esc(p.id)}">${field('targetQuantity',input('target_value_'+i,s.cataloguePars?.find(x=>x.id===p.id)?.level,'type="number" min="0" max="1000000" step="any" aria-label="'+esc(p.location||p.name)+'"'))}<small>${esc(p.location||s.sections.find(x=>x.id===p.section)?.name||p.name)}</small>`).join('');
+    const targets=targetItems.map((p,i)=>{const label=p.location||s.sections.find(x=>x.id===p.section)?.name||p.name;return `<input type="hidden" name="target_id_${i}" value="${esc(p.id)}"><label class="field"><span>${esc(label)}</span>${input('target_value_'+i,s.cataloguePars?.find(x=>x.id===p.id)?.level,'type="number" min="0" max="1000000" step="any"')}</label>`;}).join('');
     return [id ? 'edit' : 'addProduct', form(kind, `<input type="hidden" name="id" value="${esc(id)}">
       ${field('name', input('name',item.name,'required maxlength="120"'))}
       ${field('barcode',input('barcode',item.barcode,'maxlength="100" inputmode="numeric"'))}
