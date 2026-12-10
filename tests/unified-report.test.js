@@ -1,0 +1,9 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {stockRows,barTotals,reportSelection} from '../src/unified-report.js';
+const locations=['bar-1','bar-2','bodega-esquina'];
+const products=locations.map(id=>({id,masterId:'glass',name:'Glass',unit:'each'}));
+const report={rows:locations.map((id,i)=>({id,sectionId:id,name:'Glass',unit:'each',current:[8,12,0][i]})),pars:locations.map(id=>({id,unit:'each',level:10})),replenishment:[]};
+test('bar total preserves local shortages and zero counts',()=>{const [row]=barTotals(stockRows(report,products));assert.equal(row.target,30);assert.equal(row.actual,20);assert.equal(row.targetDifference,-10);assert.equal(row.toBuy,12);});
+test('unknown count leaves total and shortage unknown',()=>{const r={...report,rows:report.rows.map((p,i)=>i===2?{...p,current:undefined}:p)};const [row]=barTotals(stockRows(r,products));assert.equal(row.actual,undefined);assert.equal(row.toBuy,undefined);});
+test('selection and spot observation',()=>{const r={...report,replenishment:[{id:'bar-1',quantity:9,date:'2026-12-10',source:'spot'}]};const {rows}=reportSelection({report:r,products,reportSection:'bar-1'});assert.equal(rows.length,1);assert.equal(rows[0].actual,9);assert.equal(rows[0].current,8);assert.equal(rows[0].toBuy,1);});
