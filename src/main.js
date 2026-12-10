@@ -522,17 +522,20 @@ function exportConsumption(){
  const fields=['section','name','currentBarcode','supplierCode','unit','countStatus','countedBy','countDate','previous','purchased','returned','inbound','outbound','expectedStock','current','difference','consumption','wasted','broken','unclassified','status'];
  download(state.rid+'-'+r.month+'-consumption.csv','\uFEFF'+csv([fields,...attachCodes(r.rows,state.products).map(x=>fields.map(k=>x[k]??''))]),'text/csv;charset=utf-8');
 }
-async function showActivity() {
-  const rows = (await db.listRestaurant(state.rid, 'audit')).sort((a,b) => (b.at?.seconds || 0) - (a.at?.seconds || 0));
+async function showActivity(rid=state.rid) {
+  const version=restaurantVersion,account=accountVersion;
+  const [events,staff,names]=await Promise.all([db.listRestaurant(rid,'audit'),db.listRestaurant(rid,'staff'),db.listRestaurant(rid,'staffNames')]);
+  if(version!==restaurantVersion||account!==accountVersion)return;
+  const rows = events.sort((a,b) => (b.at?.seconds || 0) - (a.at?.seconds || 0));
   const label = { count:'auditCount', section:'auditSection', configuration:'auditConfiguration',
     catalogue:'auditCatalogue', session:'auditSession', membership:'auditMembership' };
   dialog.innerHTML = `<div class="heading"><h2>${view.text('activity')}</h2>${view.btn('close','close','','quiet')}</div>
     <ul class="plain activity">${rows.slice(0,150).map(row => `<li><div><strong>${view.text(label[row.kind] || 'activity')}</strong>
     <div>${view.esc([row.session,row.section,row.product,row.quantity,row.reason]
       .filter(value => value !== undefined && value !== '').join(' · '))}</div>
-    <small>${view.esc(displayName(row.actor,state.staff,state.staffNames,t('staffNameMissing')))}</small></div>
+    <small>${view.esc(displayName(row.actor,staff,names,t('staffNameMissing')))}</small></div>
     <time>${view.esc(row.at?.toDate().toLocaleString(language()))}</time></li>`).join('')}</ul>`;
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
 }
 function downloadInventory(records, filename, withPhotos) {
   if(withPhotos==='excel'){
@@ -582,6 +585,8 @@ async function exportCatalogue(withPhotos=false) {
 
 async function handleAction(action, value) {
   switch (action) {
+    case 'settingsChoose': {if(!state.manage||state.tab!=='settings'||!['import','backup','activity','archive'].includes(value))throw Error('permission');const parent=venueId(state.profile.restaurants.find(p=>p.id===state.rid)),choices=['equipment','fb'].map(type=>({type,target:inventoryFor(state.profile.restaurants,parent,type)})).filter(x=>x.target&&(state.profile.admin||x.target.role==='manager'));dialog.innerHTML=`<div class="heading"><h2>${view.text(value==='archive'?'archived':value)}</h2>${view.btn('close','close','','quiet')}</div><p>${view.text('chooseInventory')}</p><div class="actions">${choices.map(x=>view.btn(x.type==='fb'?'fbStock':'equipmentStock','settingsInventory',JSON.stringify([value,x.target.id]),'primary')).join('')}</div>`;if(!dialog.open)dialog.showModal();break;}
+    case 'settingsInventory': {if(!state.manage||state.tab!=='settings')throw Error('permission');const [task,rid]=JSON.parse(value),target=state.profile.restaurants.find(p=>p.id===rid),current=state.profile.restaurants.find(p=>p.id===state.rid);if(!target||venueId(target)!==venueId(current)||!(state.profile.admin||target.role==='manager')||!['import','backup','activity','archive'].includes(task))throw Error('permission');if(task==='backup'){online();const data=await db.backup(rid);download(`${rid}-backup.json`,JSON.stringify(data,null,2),'application/json');dialog.close();break;}if(task==='activity'){await showActivity(rid);break;}if(writes.size||quantityWrites.size||state.pending){notify('saving');break;}dialog.close();if(rid!==state.rid){openRestaurant(rid);await refreshConfiguration();if(state.rid!==rid||!state.configVerified)break;}state.tab='settings';saveRoute();if(task==='import'){render();showDialog('import');}else{state.archived=true;state.tab='catalogue';clearFilters();render();}break;}
     case 'breakage': await showBreakage();break;
     case 'reviewBreakage': {if(!state.manage||fbActive())throw Error('permission');const [id,approve]=JSON.parse(value);if(!confirm(t(approve?'approveBreakageConfirm':'rejectBreakageConfirm')))break;await db.reviewBreakage(state.rid,id,approve);notify('saved');await showBreakage();if(state.tab==='reports')await refreshReport();break;}
     case 'breakageStep': {const form=breakageForm();if(form){const q=Number(form.elements.quantity.value)||1;form.elements.quantity.value=String(Math.max(1,Math.min(1000000,q+Number(value))));}break;}

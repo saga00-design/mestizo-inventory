@@ -23,9 +23,13 @@ export function barTotals(rows){
   out.targetDifference=diff(out.actual,out.target);out.countStatus=parts.every(p=>p?.missing)?'notPlanned':!known(out.current)?'notCounted':out.current===0?'zeroConfirmed':'countConfirmed';return out;
  });
 }
+export const legacyBar=r=>!barLocations.includes(r.sectionId)&&/^bar inventory$/i.test(String(r.section||'').trim());
+export function reportLocations(rows){const planned=rows.filter(r=>!r.missing),source=planned.length?planned:rows,locations=new Map();for(const r of source)if(r.sectionId&&!legacyBar(r))locations.set(r.sectionId,{id:r.sectionId,name:r.section});const hasBar=source.some(r=>legacyBar(r)||barLocations.includes(r.sectionId));return [...locations.values(),...(hasBar?[{id:'__bar_total__',name:'Bar total'}]:[])];}
+export function reportProgressRows(rows,location){if(location==='__bar_total__'){const old=rows.filter(r=>legacyBar(r)&&!r.missing);return old.length?old:rows.filter(r=>barLocations.includes(r.sectionId));}return location?rows.filter(r=>r.sectionId===location):rows;}
 export function reportSelection(s){
  const all=stockRows(s.report,s.products),location=s.reportSection||'',department=s.reportDepartment||'';
- const scoped=location==='__bar_total__'?barTotals(all):all.filter(r=>(!department||r.department===department)&&(!location||r.sectionId===location));
+ const historical=all.filter(r=>legacyBar(r)&&!r.missing);
+ const scoped=location==='__bar_total__'?(historical.length?historical:barTotals(all)):all.filter(r=>(!department||r.department===department)&&(!location||r.sectionId===location));
  const filtered=scoped.filter(r=>(!s.reportFilter||s.reportFilter==='all'||r.countStatus===s.reportFilter)&&matchesCodeFilter(r,s.reportCodeFilter)&&matchesReportQuery(r,s.reportQuery));
  return {scoped,rows:sortReportRows(filtered,s.reportSort)};
 }
