@@ -16,6 +16,7 @@ import {equipmentMode,barIds,combinedEquipment} from './equipment-locations.js';
 import { ledgerEntry, progressOf, reconcile, priorMonth, validMonth } from './stock-ledger.js';
 import { spotMatches } from './barcode-search.js';
 import { attachCodes, codeFilters } from './report-codes.js';
+import {reportSelection} from './unified-report.js';
 import {breakageRequest,breakageSummary} from './breakage.js';
 import { nextSort } from './report-sort.js';
 import {readMappings,lookupSupplierCode,invoiceConversion} from './supplier-codes.js';
@@ -548,8 +549,9 @@ function downloadInventory(records, filename, withPhotos) {
 function exportCsv(withPhotos=false) {
   const {report,rid}=state;
   if(!state.manage||!report)throw new Error('permission');
-  const records=attachCodes(report.rows,state.products).map(row=>({...row,photo:row.currentPhoto}));
-  downloadInventory(records,`${rid}-${report.month}`,withPhotos);
+  const records=reportSelection(state).rows.map(row=>({...row,photo:row.currentPhoto}));
+  if(withPhotos==='excel'){download(`${rid}-${report.month}-stock-report.xlsx`,makeWorkbook(records,{unified:true}),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');return;}
+  const {rows,files}=exportRows(records,withPhotos,{unified:true});const content='\uFEFF'+csv(rows);if(withPhotos)download(`${rid}-${report.month}-stock-report.zip`,makeZip([{name:'inventory.csv',bytes:content},...files]),'application/zip');else download(`${rid}-${report.month}-stock-report.csv`,content,'text/csv;charset=utf-8');
 }
 async function exportCatalogue(withPhotos=false) {
   if(!state.manage)throw new Error('permission');
@@ -606,9 +608,10 @@ async function handleAction(action, value) {
       if(!state.manage||state.tab!=='reports'||!state.products.some(p=>p.id===value&&!p.archived))throw Error('reportProductUnavailable');
       showDialog('editProduct',value);break;
     }
+    case 'reportLocation': state.reportDepartment='';state.reportSection=value;render();break;
     case 'reportFilter': state.reportFilter=value;render();break;
     case 'reportSort': {const table=app.querySelector('#report-detail-table'),left=table?.scrollLeft||0;state.reportSort=nextSort(state.reportSort,value);render();const updated=app.querySelector('#report-detail-table');if(updated){updated.scrollLeft=left;updated.querySelector('[data-action="reportSort"][data-value="'+CSS.escape(value)+'"]')?.focus({preventScroll:true});}break;}
-    case 'reportResetFilters': state.reportFilter='all';state.reportCodeFilter='all';state.reportQuery='';state.reportSort={key:'product',direction:'asc'};render();break;
+    case 'reportResetFilters': state.reportSection='';state.reportDepartment='';state.reportFilter='all';state.reportCodeFilter='all';state.reportQuery='';state.reportSort={key:'product',direction:'asc'};render();break;
     case 'reportColumnsAll':
     case 'reportColumnsDefault': {const form=dialog.querySelector('form[data-form="reportColumns"]');if(!form)break;const keys=new Set(action==='reportColumnsDefault'?defaultColumns:detailColumns.map(c=>c[0]));for(const box of form.querySelectorAll('input[type=checkbox]'))box.checked=keys.has(box.name.slice(4));break;}
     case 'exportConsumption': exportConsumption();break;

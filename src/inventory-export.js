@@ -1,7 +1,8 @@
 // Exports use only the authenticated inventory records already read from Firestore.
 const encoder = new TextEncoder();
 export const columns = ['Department','Section','Item ID','Item','Category','Unit','Location','Barcode','Stock count','Next count','Difference','Notes','Stock count date','Count month','Section status','Photo','Supplier','Cost price (GBP)','Stock value (GBP)','Next stock value (GBP)','Source total cost (GBP)'];
-export function exportRows(records, photoFiles = false) {
+export const unifiedFields=[['Target','target'],['Actual (latest observation)','actual'],['Difference to target','targetDifference'],['To buy','toBuy'],['Observation date','observationDate'],['Observation source','observationSource'],['Purchased','purchased'],['Returned','returned'],['Transfer in','inbound'],['Transfer out','outbound'],['Expected stock','expectedStock'],['Consumption','consumption'],['Waste','wasted'],['Breakage','broken'],['Unclassified','unclassified'],['Counted by','countedBy'],['Count status','countStatus']];
+export function exportRows(records, photoFiles = false, options={}) {
   const files = [];
   const rows = records.map((record,index) => {
     let photo = record.photo || '';
@@ -12,9 +13,9 @@ export function exportRows(records, photoFiles = false) {
       files.push({name:filename,bytes});
       photo=filename;
     }
-    return [record.department,record.section,record.id,record.name,record.category,record.unit,record.location,record.barcode,record.previous,record.current,record.difference,record.notes,record.countDate,record.month,record.status,photo,record.supplier,record.costPrice,record.stockValue,record.nextValue,record.sourceTotalCost].map(value=>value??'');
+    return [record.department,record.section,record.id,record.name,record.category,record.unit,record.location,record.barcode,record.previous,record.current,record.difference,record.notes,record.countDate,record.month,record.status,photo,record.supplier,record.costPrice,record.stockValue,record.nextValue,record.sourceTotalCost,...(options.unified?unifiedFields.map(([,key])=>record[key]):[])].map(value=>value??'');
   });
-  return {rows:[columns,...rows],files};
+  return {rows:[options.unified?[...columns,...unifiedFields.map(([title])=>title)]:columns,...rows],files};
 }
 const crcTable = Uint32Array.from({length:256},(_,n)=>{
   for(let i=0;i<8;i++) n=(n&1)?(0xedb88320^(n>>>1)):n>>>1;

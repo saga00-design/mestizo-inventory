@@ -1,4 +1,4 @@
-import { makeZip } from './inventory-export.js';
+import { makeZip, unifiedFields } from './inventory-export.js';
 
 // Standard Office Open XML: actual JPEG bytes embedded inside the workbook.
 // No additional runtime dependency, external image URLs or network requests.
@@ -11,7 +11,7 @@ const declaration='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const esc=v=>String(v??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 const rel=(id,type,target)=>`<Relationship Id="${id}" Type="${R}/${type}" Target="${esc(target)}"/>`;
 const rels=body=>`${declaration}<Relationships xmlns="${P}">${body}</Relationships>`;
-const col=i=>String.fromCharCode(65+i);
+const col=i=>{let s='';for(let n=i+1;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s;};
 const globalEquipmentFields=[['Photo','photo',18],['Category','category',23],['Item','name',43],['Stock count','previous',15],['Next count','current',15],['Difference','difference',15],['Notes','notes',44],['Department','department',23],['Section','section',23],['Unit','unit',13],['Location','location',20],['Barcode','barcode',20],['Stock count date','countDate',18],['Count month','month',16],['Section status','status',21],['Item ID','id',32],['Supplier','supplier',23],['Cost price (GBP)','costPrice',18],['Stock value (GBP)','stockValue',18],['Next stock value (GBP)','nextValue',20],['Source total cost (GBP)','sourceTotalCost',22]];
 function cell(value,ref,style){
   if(typeof value==='number'&&Number.isFinite(value))return `<c r="${ref}" s="${style}"><v>${value}</v></c>`;
@@ -47,7 +47,7 @@ function picture(row,id,w,h){
 const styles=`${declaration}<styleSheet xmlns="${S}"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF721C32"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF721C32"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFE3DDDA"/></left><right style="thin"><color rgb="FFE3DDDA"/></right><top style="thin"><color rgb="FFE3DDDA"/></top><bottom style="thin"><color rgb="FFE3DDDA"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 export function workbookEntries(records,options={}){
   const standardFields=globalEquipmentFields;
-  const fields=options.equipmentCombined?[['Photo','photo',18],['Item','name',40],['Category','category',22],['Unit','unit',13],['Barcode','barcode',20],['Bar 1','bar1',14],['Bar 2','bar2',14],['Bodega Esquina','bodega',18],['Bar total','combined',15],['Legacy combined','legacyCombined',20]]:standardFields;
+  const fields=options.equipmentCombined?[['Photo','photo',18],['Item','name',40],['Category','category',22],['Unit','unit',13],['Barcode','barcode',20],['Bar 1','bar1',14],['Bar 2','bar2',14],['Bodega Esquina','bodega',18],['Bar total','combined',15],['Legacy combined','legacyCombined',20]]:options.unified?[...standardFields,...unifiedFields.map(([title,key])=>[title,key,18])]:standardFields;
   const groups=new Map();
   for(const record of records){
     const name=String(record.section||record.department||'Unassigned');
