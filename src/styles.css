@@ -198,3 +198,6 @@ dialog:has(form[data-form=spot]){width:min(96vw,1200px);max-width:calc(100vw - 1
 .breakage-preview{display:flex;gap:1rem;align-items:center}.breakage-preview>img{width:76px;height:114px;object-fit:contain;border-radius:6px;background:#fff}.breakage-evidence{max-width:100%;max-height:280px;object-fit:contain}.table-wrap{overflow-x:auto}
 
 .equipment-tabs button{min-width:100px}.table-wrap{overflow:auto}.table-wrap td,.table-wrap th{white-space:nowrap}
+
+/* Product editor: keep controls within the modal on narrow devices. */
+dialog:has(form[data-form=editProduct]){width:min(94vw,680px);max-width:calc(100vw - 20px);overflow-x:hidden}form[data-form=editProduct]{grid-template-columns:minmax(0,1fr)}form[data-form=editProduct] .split{grid-template-columns:repeat(2,minmax(0,1fr))}form[data-form=editProduct] .field,form[data-form=editProduct] input:not([type=checkbox]),form[data-form=editProduct] select{min-width:0;max-width:100%;width:100%}form[data-form=editProduct] .count-entry{grid-column:1/-1}@media(max-width:480px){form[data-form=editProduct] .split{grid-template-columns:minmax(0,1fr)}}
