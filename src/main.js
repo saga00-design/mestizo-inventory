@@ -120,15 +120,15 @@ async function refreshConfiguration() {
   const version = restaurantVersion, request = ++configVersion;
   state.configLoading=true; state.configError='';
   render();
-  const groups = ['departments','sections','staff','products','baselines','staffNames'];
+  const groups = ['departments','sections','staff','products','baselines','staffNames','parLevels'];
   try {
-    const [departments, sections, staff, products, baselines, staffNames] = await Promise.all(groups.map(name =>
+    const [departments, sections, staff, products, baselines, staffNames, cataloguePars] = await Promise.all(groups.map(name =>
       db.listRestaurantConfirmed(rid,name).catch(error=>{throw Object.assign(new Error(name),{code:error.code||'unknown'});})));
     if(version!==restaurantVersion||request!==configVersion)return;
     const projected=projectStock(products,baselines,sections);
     Object.assign(state,{departments:departments.filter(d=>!d.archived),sections:sections.filter(s=>!s.archived),
-      staff,staffNames,products:projected.products,productBaselines:projected.quantities,configVerified:true});
-    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);else if(state.equipmentFilter!=='__bar_total__'||!equipmentActive())state.equipmentFilter=selectedEquipment(state.sections,state.products,state.equipmentFilter);
+      staff,staffNames,cataloguePars,products:projected.products,productBaselines:projected.quantities,configVerified:true});
+    if(fbActive())state.locationFilter=selectedLocation(state.sections,state.products,state.locationFilter);else if(!['__bar__','__kitchen__'].includes(state.equipmentFilter))state.equipmentFilter='__kitchen__';
   }catch(error){
     if(version!==restaurantVersion||request!==configVersion)return;
     state.configError=error.message+': '+(error.code||'unknown');
@@ -328,7 +328,7 @@ function openVisual(target){
  else if(target==='spot'&&form)products=spotProducts().filter(p=>!spotState(form)?.section||p.section===spotState(form).section);
  else if(target.startsWith('invoice:')&&form)products=state.products.filter(p=>!form.elements.invoiceLocation.value||p.section===form.elements.invoiceLocation.value);
  else if(target==='search'&&state.tab==='dashboard'&&state.part)products=state.part.items;
- else if(target==='search'&&state.tab==='catalogue'&&state.manage){const fb=fbActive(),section=fb?selectedLocation(state.sections,state.products,state.locationFilter):selectedEquipment(state.sections,state.products,state.equipmentFilter);products=state.products.filter(p=>!p.archived&&(fb?(!section||p.section===section):equipmentMatches(p,section,state.sections)));}
+ else if(target==='search'&&state.tab==='catalogue'&&state.manage){const isBar=p=>['bar-1','bar-2','bodega-esquina'].includes(p.section)||state.sections.some(s=>s.id===p.section&&/bar inventory/i.test(s.name));products=state.products.filter(p=>!p.archived&&(fbActive()||isBar(p)===(state.equipmentFilter==='__bar__')));}
  else return;
  products=products.filter(p=>!p.archived&&usablePhoto(p.photo));
  if(!products.length){notify('visualNoPhotos');return;}
@@ -588,7 +588,7 @@ async function handleAction(action, value) {
       if (writes.size||quantityWrites.size) { notify('saving'); break; }
       await db.logout();
       break;
-    case 'tab': clearPart(); state.tab = value; saveRoute(); render();if(value==='reports')await refreshReport();break;
+    case 'tab': clearPart(); state.archived=false;state.barCountGroup=false; state.tab = value; saveRoute(); render();if(value==='reports')await refreshReport();break;
     case 'refreshCatalogue': {await refreshConfiguration();if(state.manage){await refreshReport(state.month||state.defaultMonth);if(state.report){const p=state.report.progress;notice.textContent=t('notCounted')+': '+p.missing+' · '+t('zeroConfirmed')+': '+p.zero+' · '+t('notPlanned')+': '+p.notPlanned;notice.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{notice.hidden=true;},7000);}}break;}
     case 'refreshReport': await refreshReport();break;
     case 'supplierAnalysis': {const report=state.report;if(!state.manage||!report)break;const version=restaurantVersion,request=reportRequest;const older=await db.listLedger(state.rid,priorMonth(report.month));if(version===restaurantVersion&&request===reportRequest&&state.report===report){report.supplierPrices=supplierPrices(report.ledger,older);render();}break;}
@@ -687,7 +687,7 @@ async function handleAction(action, value) {
     case 'splitEquipment': {if(!state.profile?.admin||fbActive()||equipmentActive())throw Error('permission');online();if(!confirm(t('splitEquipmentConfirm')))break;const rid=state.rid,version=restaurantVersion,account=accountVersion;await db.migrateEquipmentLocations(rid);if(version!==restaurantVersion||account!==accountVersion)return;const profile=await db.loadProfile(state.user);if(version!==restaurantVersion||account!==accountVersion)return;state.profile=profile;state.equipmentFilter='';await refreshConfiguration();notify('splitEquipmentDone');break;}
     case 'equipmentCombined': {if(!state.manage||!equipmentActive())throw Error('permission');state.equipmentFilter='__bar_total__';clearFilters();render();break;}
     case 'exportEquipmentCombined': {if(!state.manage||!equipmentActive())throw Error('permission');const rows=combinedEquipment(state.products,state.productBaselines);const records=rows.map(x=>({...x,section:'Bar inventory total',previous:x.total,bar1:x.values['bar-1'],bar2:x.values['bar-2'],bodega:x.values['bodega-esquina'],combined:x.total,legacyCombined:x.legacy}));download(state.rid+'-equipment-locations.xlsx',makeWorkbook(records,{equipmentCombined:true}),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');break;}
-    case 'equipmentFilter': if(!fbActive()){state.equipmentFilter=selectedEquipment(state.sections,state.products,value);clearFilters();render();}break;
+    case 'equipmentFilter': if(!fbActive()){state.equipmentFilter=value;clearFilters();render();}break;
     case 'locationFilter': state.locationFilter=selectedLocation(state.sections,state.products,value);clearFilters();render();break;
     case 'cataloguePage': state.cataloguePage=Math.max(0,Number(value)||0);render();document.getElementById('catalogue-results')?.scrollIntoView({block:'start'});break;
     case 'switchInventory': {
@@ -712,7 +712,9 @@ async function handleAction(action, value) {
       break;
     }
     case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
-    case 'section': selectPart(state.parts.find(part => part.id === value)); break;
+    case 'section': if(value==='__bar_group__'){state.barCountGroup=true;render();}else selectPart(state.parts.find(part => part.id === value)); break;
+    case 'barCountGroup': state.barCountGroup=false;render();break;
+    case 'reportArchive': state.archived=true;state.tab='catalogue';clearFilters();render();break;
     case 'back': clearPart(); render(); break;
     case 'takeFormPhoto': takeFormPhoto(value);break;
     case 'close': if(canCloseSpot()){closeCamera();dialog.close();} break;
@@ -829,6 +831,7 @@ async function handleForm(kind, values) {
         if(fbActive()||values.costPrice!==undefined)Object.assign(fields,fbFields({supplier:values.supplier,cost_price:values.costPrice,notes:values.notes},old));
         await db.saveProduct(rid,values.id || db.newId(),fields,baseline);
       }
+      for(const key of Object.keys(values).filter(k=>k.startsWith('target_id_'))){const p=state.products.find(p=>p.id===values[key]);const raw=values[key.replace('target_id_','target_value_')];if(p&&raw!==undefined&&String(raw).trim()!=='')await db.saveParLevel(rid,p.id,quantity(raw),fields.unit);}
       break;
     }
     case 'camdenImport': {
