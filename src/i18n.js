@@ -290,6 +290,7 @@ const strings = {
   targetDifference: ['Difference to target','Diferencia al objetivo','लक्ष्यसँग फरक'],
   observationDate: ['Observation date','Fecha de observación','अवलोकन मिति'],
   unifiedReportHelp: ['Actual uses the latest physical observation in the selected month when available. Difference to target = actual minus target. To buy sums shortages by location; unknown counts or targets remain blank. Consumption uses the monthly physical count.','Actual usa la última observación disponible. Las cantidades desconocidas quedan vacías.','उपलब्ध पछिल्लो गणना प्रयोग हुन्छ। अज्ञात मात्रा खाली रहन्छ।'],
+  partialTargetHelp: ['Sum of configured targets; some location targets are not set.','Suma de objetivos configurados; faltan objetivos por ubicación.','तोकिएका लक्ष्यहरूको जम्मा; केही स्थानको लक्ष्य बाँकी छ।'],
   stockTargets: ["Stock targets","Objetivos de stock","मौज्दात लक्ष्य"],
   targetQuantity: ["Target","Objetivo","लक्ष्य"],
   actualQuantity: ["Actual","Real","वास्तविक"],
