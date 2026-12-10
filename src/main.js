@@ -712,10 +712,11 @@ async function handleAction(action, value) {
       break;
     }
     case 'retryProfile': if(state.user) await initialiseUser(state.user); break;
-    case 'section': if(value==='__bar_group__'){state.barCountGroup=true;render();}else selectPart(state.parts.find(part => part.id === value)); break;
+    case 'section': {const part=value==='__bar_group__'?state.parts.find(p=>['bar-1','bar-2','bodega-esquina'].includes(p.id)&&p.assignee===state.user.uid&&['inProgress','recount'].includes(p.status))||['bar-1','bar-2','bodega-esquina'].map(id=>state.parts.find(p=>p.id===id)).find(Boolean):state.parts.find(p=>p.id===value);if(part){state.barCountGroup=false;selectPart(part);}break;}
+    case 'barCountLocation': {if(state.pending||writes.size||quantityWrites.size){notify('saving');break;}const part=state.parts.find(p=>p.id===value&&['bar-1','bar-2','bodega-esquina'].includes(p.id));if(part&&part.id!==state.part?.id)selectPart(part);break;}
     case 'barCountGroup': state.barCountGroup=false;render();break;
     case 'reportArchive': state.archived=true;state.tab='catalogue';clearFilters();render();break;
-    case 'back': clearPart(); render(); break;
+    case 'back': if(state.pending||writes.size||quantityWrites.size){notify('saving');break;}state.barCountGroup=false;clearPart(); render(); break;
     case 'takeFormPhoto': takeFormPhoto(value);break;
     case 'close': if(canCloseSpot()){closeCamera();dialog.close();} break;
     case 'stopScan': stopScan(); break;
